@@ -135,10 +135,11 @@ public static class SessionEndpoints
 
         // Convocatoria: jugadoras activas del equipo a la fecha de la sesión.
         var today = DateOnly.FromDateTime(startedAt.UtcDateTime);
-        var roster = await db.TeamPlayers
-            .Where(tp => tp.TeamId == req.TeamId && tp.LeftOn == null && tp.JoinedOn <= today)
-            .Select(tp => tp.PlayerId)
-            .ToListAsync(ct);
+        var roster = await (
+            from tp in db.TeamPlayers
+            join p in db.Players on tp.PlayerId equals p.Id
+            where tp.TeamId == req.TeamId && tp.LeftOn == null && tp.JoinedOn <= today && p.Status == PlayerStatus.Active
+            select tp.PlayerId).ToListAsync(ct);
         foreach (var playerId in roster)
         {
             db.SessionPlayers.Add(SessionPlayer.Create(ac.AcademyId, session.Id, playerId));

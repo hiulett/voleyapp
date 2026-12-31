@@ -242,9 +242,11 @@ public static class SyncEndpoints
                     db.Sessions.Add(session);
 
                     var today = DateOnly.FromDateTime(startedAt.UtcDateTime);
-                    var roster = await db.TeamPlayers
-                        .Where(tp => tp.TeamId == p.TeamId && tp.LeftOn == null && tp.JoinedOn <= today)
-                        .Select(tp => tp.PlayerId).ToListAsync(ct);
+                    var roster = await (
+                        from tp in db.TeamPlayers
+                        join pl in db.Players on tp.PlayerId equals pl.Id
+                        where tp.TeamId == p.TeamId && tp.LeftOn == null && tp.JoinedOn <= today && pl.Status == PlayerStatus.Active
+                        select tp.PlayerId).ToListAsync(ct);
                     foreach (var playerId in roster)
                     {
                         db.SessionPlayers.Add(SessionPlayer.Create(ac.AcademyId, session.Id, playerId));
