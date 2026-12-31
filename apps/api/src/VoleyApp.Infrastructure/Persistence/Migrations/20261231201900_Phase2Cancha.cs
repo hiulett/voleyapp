@@ -669,6 +669,8 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                   RETURN NEW;
                 END $$;
 
+                -- Las columnas server_seq las crea EF como identity; el trigger las reasigna con la secuencia global sync_seq.
+                -- 1a) Backfill de filas existentes (antes de crear los triggers) con valores globalmente crecientes.
                 DO $$
                 DECLARE t text;
                 BEGIN
@@ -678,8 +680,20 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     'challenge_definitions','action_entries','effort_entries','physical_test_definitions',
                     'physical_test_results','coach_comments']
                   LOOP
-                    EXECUTE format('UPDATE public.%I SET server_seq = nextval(''public.sync_seq'') WHERE server_seq = 0 OR server_seq IS NULL', t);
-                    EXECUTE format('ALTER TABLE public.%I ALTER COLUMN server_seq SET DEFAULT nextval(''public.sync_seq'')', t);
+                    EXECUTE format('UPDATE public.%I SET server_seq = nextval(''public.sync_seq'')', t);
+                  END LOOP;
+                END $$;
+
+                -- 1b) Triggers: en cada INSERT/UPDATE asignan el siguiente valor de la secuencia global.
+                DO $$
+                DECLARE t text;
+                BEGIN
+                  FOREACH t IN ARRAY ARRAY[
+                    'categories','teams','team_players','players',
+                    'events','event_occurrences','absence_notices','sessions','session_players','attendance',
+                    'challenge_definitions','action_entries','effort_entries','physical_test_definitions',
+                    'physical_test_results','coach_comments']
+                  LOOP
                     EXECUTE format('DROP TRIGGER IF EXISTS trg_%s_server_seq ON public.%I', t, t);
                     EXECUTE format('CREATE TRIGGER trg_%s_server_seq BEFORE INSERT OR UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.set_server_seq()', t, t);
                   END LOOP;
