@@ -341,6 +341,57 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.ToTable("attendance", (string)null);
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.AttitudeEntry", b =>
+                {
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("note");
+
+                    b.Property<Guid>("RatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rated_by_user_id");
+
+                    b.Property<int>("Score")
+                        .HasColumnType("integer")
+                        .HasColumnName("score");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("SessionId", "PlayerId")
+                        .HasName("pk_attitude_entries");
+
+                    b.HasIndex("PlayerId")
+                        .HasDatabaseName("ix_attitude_entries_player_id");
+
+                    b.HasIndex("AcademyId", "PlayerId")
+                        .HasDatabaseName("ix_attitude_entries_academy_id_player_id");
+
+                    b.ToTable("attitude_entries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_attitude_entries_score", "score BETWEEN 1 AND 5");
+                        });
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.AuditLog", b =>
                 {
                     b.Property<long>("Id")
@@ -408,6 +459,69 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_audit_log_academy_id_occurred_at");
 
                     b.ToTable("audit_log", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.BadgeDefinition", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("code");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)")
+                        .HasColumnName("description");
+
+                    b.Property<string>("Icon")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("icon");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("RuleJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("rule_json");
+
+                    b.Property<string>("RuleType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("rule_type");
+
+                    b.HasKey("Id")
+                        .HasName("pk_badge_definitions");
+
+                    b.HasIndex("AcademyId", "Code")
+                        .IsUnique()
+                        .HasDatabaseName("ix_badge_definitions_academy_id_code");
+
+                    b.ToTable("badge_definitions", (string)null);
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.Category", b =>
@@ -1044,6 +1158,69 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.ToTable("membership_roles", (string)null);
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.Notification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("body");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DataJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("data_json");
+
+                    b.Property<string>("DedupeKey")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasColumnName("dedupe_key");
+
+                    b.Property<DateTimeOffset?>("ReadAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("read_at");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("title");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("type");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_notifications");
+
+                    b.HasIndex("UserId", "CreatedAt")
+                        .HasDatabaseName("ix_notifications_user_id_created_at");
+
+                    b.HasIndex("UserId", "DedupeKey")
+                        .IsUnique()
+                        .HasDatabaseName("ix_notifications_user_id_dedupe_key")
+                        .HasFilter("\"dedupe_key\" IS NOT NULL");
+
+                    b.ToTable("notifications", (string)null);
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.PhysicalTestDefinition", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1266,6 +1443,151 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.ToTable("players", (string)null);
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.PlayerBadge", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<DateTimeOffset>("AwardedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("awarded_at");
+
+                    b.Property<Guid?>("AwardedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("awarded_by_user_id");
+
+                    b.Property<Guid>("BadgeDefinitionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("badge_definition_id");
+
+                    b.Property<string>("EvidenceJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("evidence_json");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("reason");
+
+                    b.HasKey("Id")
+                        .HasName("pk_player_badges");
+
+                    b.HasIndex("BadgeDefinitionId")
+                        .HasDatabaseName("ix_player_badges_badge_definition_id");
+
+                    b.HasIndex("AcademyId", "PlayerId")
+                        .HasDatabaseName("ix_player_badges_academy_id_player_id");
+
+                    b.HasIndex("PlayerId", "BadgeDefinitionId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_player_badges_player_id_badge_definition_id");
+
+                    b.ToTable("player_badges", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.PlayerGoal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<DateTimeOffset?>("AchievedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("achieved_at");
+
+                    b.Property<decimal>("BaselineValue")
+                        .HasColumnType("numeric(12,4)")
+                        .HasColumnName("baseline_value");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("direction");
+
+                    b.Property<DateOnly>("DueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("due_date");
+
+                    b.Property<string>("MetricCode")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("metric_code");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<Guid?>("PhysicalTestDefinitionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("physical_test_definition_id");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<decimal>("TargetValue")
+                        .HasColumnType("numeric(12,4)")
+                        .HasColumnName("target_value");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_player_goals");
+
+                    b.HasIndex("PhysicalTestDefinitionId")
+                        .HasDatabaseName("ix_player_goals_physical_test_definition_id");
+
+                    b.HasIndex("PlayerId")
+                        .HasDatabaseName("ix_player_goals_player_id");
+
+                    b.HasIndex("AcademyId", "PlayerId")
+                        .HasDatabaseName("ix_player_goals_academy_id_player_id");
+
+                    b.ToTable("player_goals", (string)null);
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.PlayerGuardian", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1354,6 +1676,62 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasName("pk_player_medical");
 
                     b.ToTable("player_medical", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.PlayerOfWeek", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.Property<DateTimeOffset>("PublishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("published_at");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid>("SelectedByMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("selected_by_membership_id");
+
+                    b.Property<string>("SuggestionSnapshotJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("suggestion_snapshot_json");
+
+                    b.Property<Guid>("TeamId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("team_id");
+
+                    b.Property<DateOnly>("WeekStart")
+                        .HasColumnType("date")
+                        .HasColumnName("week_start");
+
+                    b.HasKey("Id")
+                        .HasName("pk_player_of_week");
+
+                    b.HasIndex("PlayerId")
+                        .HasDatabaseName("ix_player_of_week_player_id");
+
+                    b.HasIndex("TeamId", "WeekStart")
+                        .IsUnique()
+                        .HasDatabaseName("ix_player_of_week_team_id_week_start");
+
+                    b.ToTable("player_of_week", (string)null);
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.ProcessedMutation", b =>
@@ -1994,6 +2372,23 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_attendance_sessions_session_id");
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.AttitudeEntry", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_attitude_entries_players_player_id");
+
+                    b.HasOne("VoleyApp.Domain.Session", null)
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_attitude_entries_sessions_session_id");
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.CoachComment", b =>
                 {
                     b.HasOne("VoleyApp.Domain.Player", null)
@@ -2100,6 +2495,39 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_players_users_user_id");
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.PlayerBadge", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.BadgeDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("BadgeDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_player_badges_badge_definitions_badge_definition_id");
+
+                    b.HasOne("VoleyApp.Domain.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_player_badges_players_player_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.PlayerGoal", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.PhysicalTestDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("PhysicalTestDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_player_goals_physical_test_definitions_physical_test_defini");
+
+                    b.HasOne("VoleyApp.Domain.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_player_goals_players_player_id");
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.PlayerGuardian", b =>
                 {
                     b.HasOne("VoleyApp.Domain.AcademyMembership", null)
@@ -2125,6 +2553,23 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_player_medical_players_player_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.PlayerOfWeek", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_player_of_week_players_player_id");
+
+                    b.HasOne("VoleyApp.Domain.Team", null)
+                        .WithMany()
+                        .HasForeignKey("TeamId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_player_of_week_teams_team_id");
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.Session", b =>

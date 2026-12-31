@@ -154,6 +154,10 @@ app.MapSessionEndpoints();
 app.MapStatsEndpoints();
 app.MapTrainingEndpoints();
 app.MapSyncEndpoints();
+app.MapGoalEndpoints();
+app.MapBadgeEndpoints();
+app.MapPlayerOfWeekEndpoints();
+app.MapNotificationEndpoints();
 
 app.Run();
 

@@ -22,6 +22,11 @@ public static partial class DependencyInjection
             sp.GetRequiredService<AuthOptions>(),
             sp.GetRequiredService<IDateTimeProvider>()));
         services.AddScoped<IAuditService, AuditService>();
+        services.AddScoped<INotificationService, VoleyApp.Infrastructure.Notifications.NotificationService>();
+        services.AddScoped<VoleyApp.Infrastructure.Progress.PlayerMetrics>();
+        services.AddScoped<VoleyApp.Infrastructure.Progress.GoalEvaluator>();
+        services.AddScoped<VoleyApp.Infrastructure.Progress.BadgeEvaluator>();
+        services.AddScoped<VoleyApp.Infrastructure.Progress.PlayerOfWeekSuggester>();
         services.AddScoped<TenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
         services.AddScoped<TenantConnectionInterceptor>();

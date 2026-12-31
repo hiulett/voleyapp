@@ -81,6 +81,7 @@ if (isOneShot)
 }
 
 builder.Services.AddHostedService<WorkerHeartbeatService>();
+builder.Services.AddHostedService<ProgressJobsService>();
 
 var app = builder.Build();
 await app.RunAsync();

@@ -38,6 +38,14 @@ public sealed class VoleyDbContext(DbContextOptions<VoleyDbContext> options) : D
     public DbSet<ProcessedMutation> ProcessedMutations => Set<ProcessedMutation>();
     public DbSet<SyncConflict> SyncConflicts => Set<SyncConflict>();
 
+    // Fase 3: progreso
+    public DbSet<PlayerGoal> PlayerGoals => Set<PlayerGoal>();
+    public DbSet<BadgeDefinition> BadgeDefinitions => Set<BadgeDefinition>();
+    public DbSet<PlayerBadge> PlayerBadges => Set<PlayerBadge>();
+    public DbSet<PlayerOfWeek> PlayersOfWeek => Set<PlayerOfWeek>();
+    public DbSet<AttitudeEntry> AttitudeEntries => Set<AttitudeEntry>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(VoleyDbContext).Assembly);
