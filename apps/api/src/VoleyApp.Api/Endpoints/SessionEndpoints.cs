@@ -261,6 +261,18 @@ public static class SessionEndpoints
             throw new ApiException(409, "Solo un partido admite rival y marcador.");
         }
 
+        if (!string.IsNullOrWhiteSpace(req.SetsJson))
+        {
+            try
+            {
+                using var _ = System.Text.Json.JsonDocument.Parse(req.SetsJson);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                throw new ApiException(400, "setsJson debe ser JSON válido (por ejemplo [[25,20],[25,18]]).");
+            }
+        }
+
         session.SetMatchDetails(req.Opponent, req.SetsJson, req.TeamScore, req.OpponentScore, clock.UtcNow);
         await audit.LogAsync(
             ac.AcademyId, ac.UserId, ac.MembershipId, "session.match_updated", "session", session.Id.ToString(),

@@ -1,4 +1,4 @@
-# smoke-phase2.ps1
+﻿# smoke-phase2.ps1
 # Prueba de humo end-to-end de la Fase 2 (Cancha) contra un API desplegado:
 #   calendario recurrente, sesiones, aviso de ausencia, sync offline (push/pull/bootstrap),
 #   idempotencia, conflictos y resolución, acciones inmutables con anulación, indicadores,
@@ -233,7 +233,7 @@ $voidReplay = CallApi "POST" "/api/v1/sync/push" @{ deviceId = $device; mutation
 Check "anular de nuevo la misma acción = duplicate" ($voidReplay.Json.results[0].status -eq "duplicate") "status=$($voidReplay.Json.results[0].status)"
 
 # ---------------------------------------------------------------- indicadores (fórmulas §5.3)
-$stats = CallApi "GET" "/api/v1/stats/players/$p1Id`?sessionType=practice&groupBy=week" $null $coach $academyId
+$stats = CallApi "GET" "/api/v1/stats/players/$p1Id`?sessionType=practice&groupBy=week&from=2026-12-01T00:00:00Z&to=2027-03-01T00:00:00Z" $null $coach $academyId
 $ind = $stats.Json.total.indicators
 $serveOk = (Close-Number $ind.serveQuality.value 3.3333) -and $ind.serveQuality.attempts -eq 3
 $acesOk = (Close-Number $ind.serveAcesPct.value 66.6667) -and (Close-Number $ind.serveErrorPct.value 0)
@@ -246,7 +246,7 @@ Check "indicadores: eficiencia de ataque 0.25 (n=4)" $atkOk "value=$($ind.attack
 Check "indicadores: efectividad de defensa 75 (n=4)" $defOk "value=$($ind.defenseEffectiveness.value)"
 Check "indicadores agrupados por semana (>= 1 periodo)" ($stats.Status -eq 200 -and @($stats.Json.periods).Count -ge 1) "periods=$(@($stats.Json.periods).Count)"
 
-$statsMatchEmpty = CallApi "GET" "/api/v1/stats/players/$p1Id`?sessionType=match" $null $coach $academyId
+$statsMatchEmpty = CallApi "GET" "/api/v1/stats/players/$p1Id`?sessionType=match&from=2026-12-01T00:00:00Z&to=2027-03-01T00:00:00Z" $null $coach $academyId
 Check "sin datos en partidos: indicadores null y attempts 0 (no cero)" ($statsMatchEmpty.Status -eq 200 -and $null -eq $statsMatchEmpty.Json.total.indicators.serveQuality.value -and $statsMatchEmpty.Json.total.indicators.serveQuality.attempts -eq 0) "value=$($statsMatchEmpty.Json.total.indicators.serveQuality.value)"
 
 # ---------------------------------------------------------------- crear sesión offline + pull incremental
@@ -282,17 +282,17 @@ Check "entrenador anula acción en sesión cerrada = applied" ($voidAfterClose.S
 $match = CallApi "POST" "/api/v1/sessions" @{ teamId = $teamId; sessionType = "Match"; opponent = "Rival" } $coach $academyId
 Check "crear sesión de partido = 201" ($match.Status -eq 201) "status=$($match.Status)"
 $matchId = $match.Json.id
-$matchPatch = CallApi "PATCH" "/api/v1/sessions/$matchId/match" @{ opponent = "Rival FC"; setsJson = "[25-20,25-18]"; teamScore = 2; opponentScore = 0 } $coach $academyId
+$matchPatch = CallApi "PATCH" "/api/v1/sessions/$matchId/match" @{ opponent = "Rival FC"; setsJson = "[[25,20],[25,18]]"; teamScore = 2; opponentScore = 0 } $coach $academyId
 Check "marcador del partido = 200" ($matchPatch.Status -eq 200 -and $matchPatch.Json.opponent -eq "Rival FC" -and $matchPatch.Json.teamScore -eq 2) "status=$($matchPatch.Status)"
 $matchAction = CallApi "POST" "/api/v1/sync/push" @{ deviceId = $device; mutations = @((New-Mutation "action_entry" ([guid]::NewGuid().ToString()) "create" $null @{ sessionId = $matchId; playerId = $p1Id; fundamental = "Attack"; rating = 2 })) } $coach $academyId
-$matchStats = CallApi "GET" "/api/v1/stats/players/$p1Id`?sessionType=match" $null $coach $academyId
+$matchStats = CallApi "GET" "/api/v1/stats/players/$p1Id`?sessionType=match&from=2026-12-01T00:00:00Z&to=2027-03-01T00:00:00Z" $null $coach $academyId
 Check "partido separado de prácticas: eficiencia de ataque 1.0 (n=1)" ($matchAction.Json.applied -eq 1 -and (Close-Number $matchStats.Json.total.indicators.attackEfficiency.value 1) -and $matchStats.Json.total.indicators.attackEfficiency.attempts -eq 1) "value=$($matchStats.Json.total.indicators.attackEfficiency.value)"
-$practiceStats = CallApi "GET" "/api/v1/stats/players/$p1Id`?sessionType=practice" $null $coach $academyId
+$practiceStats = CallApi "GET" "/api/v1/stats/players/$p1Id`?sessionType=practice&from=2026-12-01T00:00:00Z&to=2027-03-01T00:00:00Z" $null $coach $academyId
 Check "las prácticas no cambian por el partido (ataque sigue 0.25)" (Close-Number $practiceStats.Json.total.indicators.attackEfficiency.value 0.25)
 
 # ---------------------------------------------------------------- asistencia y comentarios
-$att = CallApi "GET" "/api/v1/stats/players/$p1Id/attendance" $null $coach $academyId
-Check "estadística de asistencia: 3 convocatorias, 1 tarde => 33.33%" ($att.Status -eq 200 -and $att.Json.calledUp -eq 3 -and $att.Json.late -eq 1 -and (Close-Number $att.Json.attendancePct 33.3333)) "called=$($att.Json.calledUp) late=$($att.Json.late) pct=$($att.Json.attendancePct)"
+$att = CallApi "GET" "/api/v1/stats/players/$p1Id/attendance`?from=2026-12-01T00:00:00Z&to=2027-03-01T00:00:00Z" $null $coach $academyId
+Check "estadística de asistencia: 4 convocatorias, 1 tarde, 1 excusa => 33.33%" ($att.Status -eq 200 -and $att.Json.calledUp -eq 4 -and $att.Json.late -eq 1 -and $att.Json.excused -eq 1 -and (Close-Number $att.Json.attendancePct 33.3333)) "called=$($att.Json.calledUp) late=$($att.Json.late) excused=$($att.Json.excused) pct=$($att.Json.attendancePct)"
 
 $comment = CallApi "POST" "/api/v1/players/$p1Id/comments" @{ body = "Buen trabajo en saque"; sessionId = $sessionId } $coach $academyId
 Check "entrenador comenta la ficha = 201" ($comment.Status -eq 201) "status=$($comment.Status)"
