@@ -149,6 +149,11 @@ app.MapStructureEndpoints();
 app.MapPlayerEndpoints();
 app.MapDataRequestEndpoints();
 app.MapAuditEndpoints();
+app.MapCalendarEndpoints();
+app.MapSessionEndpoints();
+app.MapStatsEndpoints();
+app.MapTrainingEndpoints();
+app.MapSyncEndpoints();
 
 app.Run();
 

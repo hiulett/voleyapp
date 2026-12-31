@@ -27,6 +27,7 @@ public sealed class Player
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
     public long Version { get; private set; }
+    public long ServerSeq { get; private set; }
 
     private Player()
     {

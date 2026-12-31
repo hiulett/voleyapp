@@ -22,8 +22,37 @@ public sealed class VoleyDbContext(DbContextOptions<VoleyDbContext> options) : D
     public DbSet<SensitiveAccessLog> SensitiveAccessLogs => Set<SensitiveAccessLog>();
     public DbSet<DataSubjectRequest> DataSubjectRequests => Set<DataSubjectRequest>();
 
+    // Fase 2: cancha
+    public DbSet<Event> Events => Set<Event>();
+    public DbSet<EventOccurrence> EventOccurrences => Set<EventOccurrence>();
+    public DbSet<AbsenceNotice> AbsenceNotices => Set<AbsenceNotice>();
+    public DbSet<Session> Sessions => Set<Session>();
+    public DbSet<SessionPlayer> SessionPlayers => Set<SessionPlayer>();
+    public DbSet<Attendance> Attendance => Set<Attendance>();
+    public DbSet<ChallengeDefinition> ChallengeDefinitions => Set<ChallengeDefinition>();
+    public DbSet<ActionEntry> ActionEntries => Set<ActionEntry>();
+    public DbSet<EffortEntry> EffortEntries => Set<EffortEntry>();
+    public DbSet<PhysicalTestDefinition> PhysicalTestDefinitions => Set<PhysicalTestDefinition>();
+    public DbSet<PhysicalTestResult> PhysicalTestResults => Set<PhysicalTestResult>();
+    public DbSet<CoachComment> CoachComments => Set<CoachComment>();
+    public DbSet<ProcessedMutation> ProcessedMutations => Set<ProcessedMutation>();
+    public DbSet<SyncConflict> SyncConflicts => Set<SyncConflict>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(VoleyDbContext).Assembly);
+
+        // server_seq: lo asigna un trigger/sequence de PostgreSQL (sync_seq) en cada INSERT/UPDATE.
+        foreach (var entityType in modelBuilder.Model.GetEntityTypes())
+        {
+            if (entityType.ClrType.GetProperty("ServerSeq") is { PropertyType: var propertyType }
+                && propertyType == typeof(long))
+            {
+                modelBuilder.Entity(entityType.ClrType)
+                    .Property("ServerSeq")
+                    .HasColumnName("server_seq")
+                    .ValueGeneratedOnAdd();
+            }
+        }
     }
 }

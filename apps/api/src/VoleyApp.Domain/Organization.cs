@@ -10,6 +10,7 @@ public sealed class Category
     public bool IsActive { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
+    public long ServerSeq { get; private set; }
 
     private Category()
     {
@@ -56,6 +57,7 @@ public sealed class Team
     public bool IsActive { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
+    public long ServerSeq { get; private set; }
 
     private Team()
     {
@@ -129,6 +131,7 @@ public sealed class TeamPlayer
     public Guid PlayerId { get; private set; }
     public DateOnly JoinedOn { get; private set; }
     public DateOnly? LeftOn { get; private set; }
+    public long ServerSeq { get; private set; }
 
     private TeamPlayer()
     {

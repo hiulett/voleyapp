@@ -15,6 +15,7 @@ public sealed class AcademyContext(VoleyDbContext db, ITenantContext tenant)
     public Guid AcademyId { get; private set; }
     public Guid UserId { get; private set; }
     public Guid MembershipId { get; private set; }
+    public string AcademyTimezone { get; private set; } = Academy.DefaultTimezone;
     public IReadOnlyList<Role> Roles { get; private set; } = [];
 
     public bool IsAdmin => Roles.Contains(Role.AcademyAdmin);
@@ -52,8 +53,29 @@ public sealed class AcademyContext(VoleyDbContext db, ITenantContext tenant)
 
         UserId = userId;
         AcademyId = academyId;
+        AcademyTimezone = academy.Timezone;
         MembershipId = membership.Id;
         Roles = membership.Roles.Select(r => r.Role).ToList();
+    }
+
+    /// <summary>Equipos sobre los que el usuario tiene alcance de personal (todos para el administrador).</summary>
+    public async Task<List<Guid>> GetStaffTeamIdsAsync(CancellationToken ct = default)
+    {
+        if (IsAdmin)
+        {
+            return await db.Teams.Where(t => t.IsActive).Select(t => t.Id).ToListAsync(ct);
+        }
+
+        if (!IsStaff)
+        {
+            return [];
+        }
+
+        return await db.TeamStaff
+            .Where(s => s.MembershipId == MembershipId && s.RemovedAt == null)
+            .Select(s => s.TeamId)
+            .Distinct()
+            .ToListAsync(ct);
     }
 
     /// <summary>Publica la academia en la sesión de PostgreSQL (para las políticas RLS).</summary>
