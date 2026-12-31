@@ -24,6 +24,11 @@ RUN dotnet publish src/VoleyApp.Api/VoleyApp.Api.csproj -c Release -o /out/api -
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
+# curl para el healthcheck de Coolify/Traefik y para diagnóstico dentro del contenedor.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/*
+
 ENV ASPNETCORE_URLS=http://+:8080 \
     ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_EnableDiagnostics=0
