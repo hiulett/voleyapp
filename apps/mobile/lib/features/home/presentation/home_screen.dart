@@ -11,6 +11,7 @@ import '../../../core/utils/format.dart';
 import '../../court/presentation/session_screen.dart';
 import '../../notifications/notifications_controller.dart';
 import '../../notifications/presentation/notifications_screen.dart';
+import '../../fees/presentation/fees_hub_screen.dart';
 import '../../progress/presentation/progress_hub_screen.dart';
 import '../../sync/presentation/conflicts_screen.dart';
 
@@ -92,6 +93,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         children: const [
           _CourtTab(),
           ProgressHubScreen(),
+          FeesHubScreen(),
           NotificationsScreen(),
         ],
       ),
@@ -99,7 +101,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         selectedIndex: _tab,
         onDestinationSelected: (index) {
           setState(() => _tab = index);
-          if (index == 2) {
+          if (index == 3) {
             ref.read(notificationsControllerProvider.notifier).refresh();
           }
         },
@@ -113,6 +115,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             icon: Icon(Icons.insights_outlined),
             selectedIcon: Icon(Icons.insights),
             label: 'Progreso',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.receipt_long_outlined),
+            selectedIcon: Icon(Icons.receipt_long),
+            label: 'Cuotas',
           ),
           NavigationDestination(
             icon: Badge(

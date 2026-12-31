@@ -6,6 +6,7 @@ import '../../../app/theme.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/progress_models.dart';
+import '../../../core/utils/downloads.dart';
 import '../../../core/utils/format.dart';
 import '../../notifications/notifications_controller.dart';
 import '../progress_series.dart';
@@ -117,6 +118,25 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _export(String format) async {
+    try {
+      final bytes = await ref
+          .read(apiClientProvider)
+          .downloadPlayerStatsExport(widget.playerId, format);
+      if (bytes.isEmpty) {
+        _showMessage('El exporte llegó vacío.');
+        return;
+      }
+
+      await saveAndOpenExport(
+        bytes,
+        'estadisticas-${fileSlug(widget.playerName)}.$format',
+      );
+    } catch (e) {
+      _showMessage(ApiClient.messageOf(e));
+    }
   }
 
   Future<void> _evaluate() async {
@@ -487,6 +507,52 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
                 _goalsCard(data),
                 const SizedBox(height: 12),
                 _badgesCard(data),
+                if (_canManage) ...[
+                  const SizedBox(height: 12),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Exportar estadísticas',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Excel con totales y semanas (prácticas y partidos) o PDF de resumen. Solo personal autorizado.',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                ),
+                                onPressed: () => _export('xlsx'),
+                                icon: const Icon(Icons.table_view_outlined),
+                                label: const Text('Exportar XLSX'),
+                              ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                ),
+                                onPressed: () => _export('pdf'),
+                                icon: const Icon(Icons.picture_as_pdf_outlined),
+                                label: const Text('Exportar PDF'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 24),
               ],
             ),

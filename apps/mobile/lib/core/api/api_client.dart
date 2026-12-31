@@ -367,4 +367,243 @@ class ApiClient {
       ),
     );
   }
+
+  // ------------------------------------------------------------------ cuotas (Fase 4)
+
+  Future<List<dynamic>> fees() async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>('/api/v1/fees', options: _options()),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<List<dynamic>> myFees() async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>('/api/v1/fees/mine', options: _options()),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<Map<String, dynamic>> feeDetail(String feeId) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> myFee(String feeId) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/my',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> createFee(Map<String, dynamic> body) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> addFeeParticipants(
+    String feeId, {
+    List<String>? playerIds,
+    String? teamId,
+    String? startMode,
+  }) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/participants',
+        data: {
+          'playerIds': ?playerIds,
+          'teamId': ?teamId,
+          'startMode': ?startMode,
+        },
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> activateFee(String feeId) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/activate',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> acceptFeeRules(
+    String feeId,
+    String participantId, {
+    required int ruleVersion,
+    required String rulesTextHash,
+  }) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/participants/$participantId/accept-rules',
+        data: {'ruleVersion': ruleVersion, 'rulesTextHash': rulesTextHash},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> recordPayment(
+    String feeId,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/payments',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> correctPayment(
+    String feeId,
+    String paymentId,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/payments/$paymentId/correct',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> exemptParticipant(
+    String feeId,
+    String participantId,
+    String reason,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/participants/$participantId/exempt',
+        data: {'reason': reason},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> drawLottery(String feeId, int roundNo) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/deliveries/draw',
+        data: {'roundNo': roundNo},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> recordDelivery(
+    String feeId,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/deliveries',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> confirmDelivery(
+    String feeId,
+    String deliveryId,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/deliveries/$deliveryId/confirm',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> feeDeliveries(String feeId) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/deliveries',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> withdrawParticipant(
+    String feeId,
+    String participantId,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/participants/$participantId/withdraw',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> changeDeliveryMethod(
+    String feeId,
+    String method,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/delivery-method',
+        data: {'deliveryMethod': method},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<List<int>> downloadFeeExport(String feeId, String format) async {
+    final resp = await _run(
+      () => _dio.get<List<int>>(
+        '/api/v1/fees/$feeId/export',
+        queryParameters: {'format': format},
+        options: _options().copyWith(responseType: ResponseType.bytes),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<List<int>> downloadPlayerStatsExport(
+    String playerId,
+    String format,
+  ) async {
+    final resp = await _run(
+      () => _dio.get<List<int>>(
+        '/api/v1/players/$playerId/stats/export',
+        queryParameters: {'format': format},
+        options: _options().copyWith(responseType: ResponseType.bytes),
+      ),
+    );
+    return resp.data ?? const [];
+  }
 }

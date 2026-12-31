@@ -47,7 +47,7 @@ public sealed record ParticipantAccountDto(
     Guid ParticipantId, Guid PlayerId, string PlayerName, string ParticipantStatus, bool RulesAccepted, string StartMode,
     decimal Outstanding, decimal CreditBalance, decimal TotalPaid, ChargeStateDto[] Charges);
 
-public sealed record FeeDetailDto(FeeSummaryDto Fee, FeeParticipantDto[] Participants, ParticipantAccountDto[] Accounts);
+public sealed record FeeDetailDto(FeeSummaryDto Fee, FeeParticipantDto[] Participants, ParticipantAccountDto[] Accounts, PaymentDto[] Payments);
 
 public sealed record PaymentDto(Guid Id, Guid FeeId, Guid PlayerId, decimal Amount, DateOnly PaidOn, string Method, string? Reference, string? Notes, bool Reversed, Guid? CorrectsPaymentId, DateTimeOffset CreatedAt);
 
@@ -263,7 +263,13 @@ public static class FeeEndpoints
             })
             .ToArray();
 
-        return Results.Ok(new FeeDetailDto(await BuildSummaryAsync(db, feeService, fee, ct), participantDtos, accountDtos));
+        // Pagos registrados (incluye los reversados: nunca se borran) para corregir desde la interfaz.
+        var payments = await db.Payments.AsNoTracking().Where(p => p.FeeId == fee.Id).OrderByDescending(p => p.CreatedAt).ToListAsync(ct);
+        var paymentIds = payments.Select(p => p.Id).ToList();
+        var reversedSet = (await db.PaymentReversals.AsNoTracking().Where(r => paymentIds.Contains(r.PaymentId)).Select(r => r.PaymentId).ToListAsync(ct)).ToHashSet();
+        var paymentDtos = payments.Select(p => ToPayment(p, reversedSet.Contains(p.Id))).ToArray();
+
+        return Results.Ok(new FeeDetailDto(await BuildSummaryAsync(db, feeService, fee, ct), participantDtos, accountDtos, paymentDtos));
     }
 
     private static async Task<IResult> AddParticipants(
