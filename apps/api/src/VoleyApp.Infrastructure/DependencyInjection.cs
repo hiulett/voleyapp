@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using VoleyApp.Application.Abstractions;
+using VoleyApp.Infrastructure.Auditing;
+using VoleyApp.Infrastructure.Auth;
 using VoleyApp.Infrastructure.Persistence;
 using VoleyApp.Infrastructure.Time;
 
@@ -15,6 +17,11 @@ public static partial class DependencyInjection
         var connectionString = ResolveConnectionString(configuration);
 
         services.AddSingleton<IDateTimeProvider, SystemDateTimeProvider>();
+        services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        services.AddScoped<IAuthTokenService>(sp => new JwtTokenService(
+            sp.GetRequiredService<AuthOptions>(),
+            sp.GetRequiredService<IDateTimeProvider>()));
+        services.AddScoped<IAuditService, AuditService>();
         services.AddScoped<TenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
         services.AddScoped<TenantConnectionInterceptor>();
@@ -27,6 +34,18 @@ public static partial class DependencyInjection
         });
 
         return services;
+    }
+
+    /// <summary>Lee la sección <c>Auth</c> y expande marcadores <c>${VARIABLE}</c> del secreto JWT.</summary>
+    public static AuthOptions LoadAuthOptions(IConfiguration configuration)
+    {
+        var options = configuration.GetSection("Auth").Get<AuthOptions>() ?? new AuthOptions();
+        if (!string.IsNullOrWhiteSpace(options.JwtSecret))
+        {
+            options.JwtSecret = ExpandPlaceholders(options.JwtSecret);
+        }
+
+        return options;
     }
 
     /// <summary>
@@ -47,14 +66,17 @@ public static partial class DependencyInjection
                 "Falta la cadena de conexión: configure ConnectionStrings__Default (o VOLEY_DB_CONNECTION).");
         }
 
-        return PlaceholderPattern().Replace(raw, match =>
+        return ExpandPlaceholders(raw);
+    }
+
+    public static string ExpandPlaceholders(string raw) =>
+        PlaceholderPattern().Replace(raw, match =>
         {
             var name = match.Groups[1].Value;
             var value = Environment.GetEnvironmentVariable(name);
             return value ?? throw new InvalidOperationException(
-                $"La variable de entorno '{name}' referenciada por la cadena de conexión no está definida.");
+                $"La variable de entorno '{name}' referenciada en la configuración no está definida.");
         });
-    }
 
     [GeneratedRegex(@"\$\{([A-Z0-9_]+)\}")]
     private static partial Regex PlaceholderPattern();
