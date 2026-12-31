@@ -185,24 +185,48 @@ class _MyFeeScreenState extends ConsumerState<MyFeeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Text(
+              fee.status == 'Active'
+                  ? 'CUOTA ACTIVA'
+                  : 'CUOTA ${fee.statusLabel.toUpperCase()}',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.4,
+                color: AppColors.primary,
+              ),
+            ),
+            const SizedBox(height: 4),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Text(
                     fee.name,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontSize: 30,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
-                FeeStatusChip(
-                  fee.statusLabel,
-                  color: feeStatusColor(fee.status),
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: FeeStatusChip(
+                    fee.statusLabel,
+                    color: feeStatusColor(fee.status),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            Text(fee.purpose, style: const TextStyle(fontSize: 15)),
+            const SizedBox(height: 6),
+            Text(
+              fee.purpose,
+              style: const TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
             const SizedBox(height: 8),
             InfoRow(
               'Aporte',
@@ -225,7 +249,7 @@ class _MyFeeScreenState extends ConsumerState<MyFeeScreen> {
                 value: (pct ?? 0) / 100,
                 minHeight: 8,
                 borderRadius: BorderRadius.circular(4),
-                backgroundColor: const Color(0xFFE3E8F0),
+                backgroundColor: AppColors.hairline,
               ),
               const SizedBox(height: 4),
               Text(
@@ -252,9 +276,10 @@ class _MyFeeScreenState extends ConsumerState<MyFeeScreen> {
         children: [
           Text(
             'Reglas de la cuota (v${fee.ruleVersion})',
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontSize: 23,
+              fontWeight: FontWeight.w800,
+            ),
           ),
           const SizedBox(height: 6),
           Text(fee.rulesText, style: const TextStyle(fontSize: 14)),
@@ -277,7 +302,8 @@ class _MyFeeScreenState extends ConsumerState<MyFeeScreen> {
                 Expanded(
                   child: Text(
                     p.playerName,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontSize: 23,
                       fontWeight: FontWeight.w800,
                     ),
                   ),

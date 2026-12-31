@@ -1235,24 +1235,48 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Text(
+              fee.isDraft
+                  ? 'CUOTA EN BORRADOR'
+                  : (fee.isActive ? 'CUOTA ACTIVA' : 'CUOTA CERRADA'),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.4,
+                color: fee.isActive ? AppColors.primary : AppColors.inkSoft,
+              ),
+            ),
+            const SizedBox(height: 4),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Text(
                     fee.name,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontSize: 30,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
-                FeeStatusChip(
-                  fee.statusLabel,
-                  color: feeStatusColor(fee.status),
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: FeeStatusChip(
+                    fee.statusLabel,
+                    color: feeStatusColor(fee.status),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            Text(fee.purpose, style: const TextStyle(fontSize: 15)),
+            const SizedBox(height: 6),
+            Text(
+              fee.purpose,
+              style: const TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
             const SizedBox(height: 8),
             InfoRow(
               'Aporte',
@@ -1278,9 +1302,18 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
               const SizedBox(height: 4),
               LinearProgressIndicator(
                 value: (fee.goalProgressPct ?? 0) / 100,
-                minHeight: 6,
-                borderRadius: BorderRadius.circular(3),
-                backgroundColor: const Color(0xFFE3E8F0),
+                minHeight: 8,
+                borderRadius: BorderRadius.circular(4),
+                backgroundColor: AppColors.hairline,
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${(fee.goalProgressPct ?? 0).toStringAsFixed(0)} % de la meta',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primary,
+                ),
               ),
             ],
             const SizedBox(height: 10),
@@ -1317,7 +1350,7 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
               'Acciones',
               style: Theme.of(
                 context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 8),
             if (fee.isDraft) ...[
@@ -1339,31 +1372,35 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
                 label: const Text('Activar cuota'),
               ),
             ] else if (fee.isActive)
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 2.55,
                 children: [
-                  _actionButton(
-                    'Agregar participantes',
+                  _actionTile(
+                    'Participantes',
                     Icons.group_add_outlined,
                     () => _addParticipants(fee),
                   ),
-                  _actionButton(
+                  _actionTile(
                     'Método: ${fee.methodLabel}',
                     Icons.swap_horiz,
                     () => _changeMethod(fee, data),
                   ),
-                  _actionButton(
+                  _actionTile(
                     'Sorteo',
                     Icons.casino_outlined,
                     () => _draw(fee, data),
                   ),
-                  _actionButton(
+                  _actionTile(
                     'Exportar XLSX',
                     Icons.table_view_outlined,
                     () => _export(fee, 'xlsx'),
                   ),
-                  _actionButton(
+                  _actionTile(
                     'Exportar PDF',
                     Icons.picture_as_pdf_outlined,
                     () => _export(fee, 'pdf'),
@@ -1383,11 +1420,49 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(0, 46),
           padding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
         ),
         onPressed: _busy ? null : onTap,
-        icon: Icon(icon, size: 18),
-        label: Text(label, style: const TextStyle(fontSize: 14)),
+        icon: Icon(icon, size: 18, color: AppColors.primary),
+        label: Text(
+          label,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        ),
       );
+
+  /// Tile de acción (rejilla de 2 columnas), en línea con el panel de cancha.
+  Widget _actionTile(
+    String label,
+    IconData icon,
+    VoidCallback onTap,
+  ) => OutlinedButton(
+    style: OutlinedButton.styleFrom(
+      minimumSize: const Size.fromHeight(60),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      alignment: Alignment.centerLeft,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
+    onPressed: _busy ? null : onTap,
+    child: Row(
+      children: [
+        Icon(icon, size: 22, color: AppColors.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _participantsSection(FeeSummaryItem fee, _DetailData data) {
     return Card(
@@ -1400,7 +1475,7 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
               'Participantes y estado de cuenta',
               style: Theme.of(
                 context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 4),
             const Text(
@@ -1546,7 +1621,7 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
               'Pagos registrados (${payments.length})',
               style: Theme.of(
                 context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 6),
             if (payments.isEmpty)
@@ -1612,7 +1687,7 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
               'Entregas de balón',
               style: Theme.of(
                 context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 4),
             Text(

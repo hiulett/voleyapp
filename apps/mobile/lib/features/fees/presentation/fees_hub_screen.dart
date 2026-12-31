@@ -197,9 +197,7 @@ class _FeesHubScreenState extends ConsumerState<FeesHubScreen> {
                   Expanded(
                     child: Text(
                       fee.name,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
                     ),
                   ),
                   FeeStatusChip(
@@ -276,9 +274,7 @@ class _FeesHubScreenState extends ConsumerState<FeesHubScreen> {
                   Expanded(
                     child: Text(
                       item.name,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
                     ),
                   ),
                   FeeStatusChip(

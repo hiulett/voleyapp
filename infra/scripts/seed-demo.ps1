@@ -1,4 +1,4 @@
-# seed-demo.ps1
+﻿# seed-demo.ps1
 # Crea una academia de demostración con un usuario de acceso para la app de cancha:
 #   - Academia "Academia Demo Voley" con administrador/entrenador: entrenador@voleyapp.local / DemoVoley2027
 #   - Categoría Sub-15, equipo "Delfines" y 3 jugadoras activas (con acudiente y consentimiento)
