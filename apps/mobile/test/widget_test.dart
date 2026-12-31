@@ -88,7 +88,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('VoleyApp · Cancha'), findsOneWidget);
+    expect(find.text('VoleyApp'), findsOneWidget);
+    expect(find.text('CANCHA · OFFLINE-FIRST'), findsOneWidget);
     expect(find.text('Entrar'), findsOneWidget);
   });
 

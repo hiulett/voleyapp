@@ -1,4 +1,4 @@
-import 'package:fl_chart/fl_chart.dart';
+﻿import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -617,8 +617,9 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
                 Text(
                   seriesSummary(stats.total, _indicator),
                   style: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 16,
                     fontWeight: FontWeight.w800,
+                    color: AppColors.primary,
                   ),
                 ),
               ],
@@ -743,6 +744,8 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
             show: true,
             drawVerticalLine: false,
             horizontalInterval: maxY / 4,
+            getDrawingHorizontalLine: (value) =>
+                const FlLine(color: AppColors.hairline, strokeWidth: 1),
           ),
           borderData: FlBorderData(show: false),
           titlesData: FlTitlesData(
@@ -948,7 +951,7 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
               value: (progress / 100).clamp(0.0, 1.0),
               minHeight: 8,
               borderRadius: BorderRadius.circular(4),
-              backgroundColor: const Color(0xFFE3E8F0),
+              backgroundColor: AppColors.hairline,
               color: statusColor,
             ),
             const SizedBox(height: 6),
@@ -960,7 +963,7 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
             Container(
               height: 8,
               decoration: BoxDecoration(
-                color: const Color(0xFFE3E8F0),
+                color: AppColors.hairline,
                 borderRadius: BorderRadius.circular(4),
               ),
             ),

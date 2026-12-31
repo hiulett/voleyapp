@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -62,11 +62,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('VoleyApp'),
             Text(
               '${auth.membership?.academyName ?? ''} · ${auth.membership?.roleLabel ?? ''}',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.6,
+                color: AppColors.inkSoft,
+                fontFamily: kBodyFont,
+              ),
             ),
+            const Text('VoleyApp'),
           ],
         ),
         actions: [
@@ -260,12 +268,12 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                 if (sync.conflicts > 0 || data.conflicts.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Card(
-                    color: const Color(0xFFFFF4E5),
+                    color: AppColors.warningTint,
                     child: ListTile(
                       minTileHeight: 60,
                       leading: const Icon(
                         Icons.warning_amber_rounded,
-                        color: Color(0xFF8A4B00),
+                        color: AppColors.warning,
                       ),
                       title: Text(
                         'Conflictos por resolver (${sync.conflicts > 0 ? sync.conflicts : data.conflicts.length})',
@@ -301,33 +309,71 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                   ),
                 for (final team in data.teams)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: Card(
                       child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    team.name,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium
-                                        ?.copyWith(fontWeight: FontWeight.w800),
+                            Row(
+                              children: [
+                                Container(
+                                  width: 52,
+                                  height: 52,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.ink,
+                                    borderRadius: BorderRadius.circular(16),
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${data.counts[team.id] ?? 0} jugadoras${team.seasonLabel.isEmpty ? '' : ' · ${team.seasonLabel}'}',
+                                  child: Text(
+                                    team.name.isEmpty
+                                        ? '?'
+                                        : team.name
+                                              .substring(0, 1)
+                                              .toUpperCase(),
+                                    style: const TextStyle(
+                                      fontFamily: kDisplayFont,
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.canvas,
+                                    ),
                                   ),
-                                ],
-                              ),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        team.name,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .headlineSmall
+                                            ?.copyWith(
+                                              fontSize: 28,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${data.counts[team.id] ?? 0} jugadoras${team.seasonLabel.isEmpty ? '' : ' · ${team.seasonLabel}'}',
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.inkSoft,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
+                            const SizedBox(height: 12),
                             FilledButton.icon(
                               style: FilledButton.styleFrom(
-                                minimumSize: const Size(150, 56),
+                                minimumSize: const Size.fromHeight(56),
                               ),
                               onPressed: () => _startPractice(team),
                               icon: const Icon(Icons.play_arrow_rounded),
@@ -422,18 +468,18 @@ class _SyncBanner extends StatelessWidget {
     String text;
 
     if (sync.syncing) {
-      background = const Color(0xFFE8EEF9);
+      background = AppColors.navyTint;
       foreground = AppColors.ink;
       icon = Icons.sync;
       text = 'Sincronizando…';
     } else if (sync.error != null) {
       background = const Color(0xFFFFF4E5);
-      foreground = const Color(0xFF6B3A00);
+      foreground = AppColors.warning;
       icon = Icons.cloud_off_outlined;
       text =
           'Sin conexión · ${sync.pending} cambio${sync.pending == 1 ? '' : 's'} pendiente${sync.pending == 1 ? '' : 's'}';
     } else {
-      background = const Color(0xFFE7F4E9);
+      background = AppColors.successTint;
       foreground = AppColors.success;
       icon = Icons.cloud_done_outlined;
       text = sync.pending > 0
@@ -489,7 +535,7 @@ class _FailedOutboxCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      color: const Color(0xFFFDECEC),
+      color: AppColors.dangerTint,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(

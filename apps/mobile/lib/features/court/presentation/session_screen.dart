@@ -376,12 +376,26 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(session.teamName.isEmpty ? 'Sesión' : session.teamName),
             Text(
               isOpen
                   ? 'En curso · $totalPending por sincronizar'
                   : 'Sesión cerrada',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
+                color: AppColors.inkSoft,
+                fontFamily: kBodyFont,
+              ),
+            ),
+            Text(
+              session.teamName.isEmpty ? 'Sesión' : session.teamName,
+              style: const TextStyle(
+                fontFamily: kDisplayFont,
+                fontSize: 27,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+              ),
             ),
           ],
         ),
@@ -413,7 +427,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFFE8EEF9),
+                color: AppColors.navyTint,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Row(
@@ -464,23 +478,44 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               physics: const NeverScrollableScrollPhysics(),
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: 2.7,
+              childAspectRatio: 2.05,
               children: [
                 for (final fundamental in fundamentalCatalog)
-                  OutlinedButton.icon(
+                  OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(64),
+                      minimumSize: const Size.fromHeight(72),
+                      backgroundColor: AppColors.canvas,
                       foregroundColor: AppColors.ink,
-                      side: const BorderSide(color: AppColors.ink, width: 1.5),
+                      side: const BorderSide(color: AppColors.ink, width: 2),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
                     onPressed: (isOpen && selected != null)
                         ? () => _chooseOutcome(selected, fundamental)
                         : null,
-                    icon: Icon(_fundamentalIcon(fundamental.fundamental)),
-                    label: Text(
-                      fundamental.label,
-                      style: const TextStyle(fontSize: 17),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _fundamentalIcon(fundamental.fundamental),
+                          size: 26,
+                          color: (isOpen && selected != null)
+                              ? AppColors.primary
+                              : AppColors.inkSoft,
+                        ),
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            fundamental.label,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -524,16 +559,16 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final Color foreground;
     switch (status) {
       case 'Present':
-        background = const Color(0xFFE7F4E9);
+        background = AppColors.successTint;
         foreground = AppColors.success;
       case 'Late':
-        background = const Color(0xFFFFF4E5);
-        foreground = const Color(0xFF8A4B00);
+        background = AppColors.warningTint;
+        foreground = AppColors.warning;
       case 'Absent':
-        background = const Color(0xFFFDECEC);
+        background = AppColors.dangerTint;
         foreground = AppColors.danger;
       case 'Excused':
-        background = const Color(0xFFE8EEF9);
+        background = AppColors.navyTint;
         foreground = AppColors.primary;
       default:
         background = AppColors.surface;
@@ -594,10 +629,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         constraints: const BoxConstraints(minHeight: 54),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: selected ? AppColors.primary : AppColors.canvas,
-          borderRadius: BorderRadius.circular(12),
+          color: selected ? AppColors.ink : AppColors.canvas,
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: selected ? AppColors.primary : AppColors.hairline,
+            color: selected ? AppColors.ink : AppColors.hairline,
             width: selected ? 2 : 1,
           ),
         ),
@@ -611,7 +646,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               style: TextStyle(
                 fontWeight: FontWeight.w800,
                 fontSize: 16,
-                color: selected ? AppColors.onPrimary : AppColors.ink,
+                color: selected ? AppColors.canvas : AppColors.ink,
               ),
             ),
           ],
@@ -632,13 +667,13 @@ class _JerseyBadge extends StatelessWidget {
     height: 30,
     alignment: Alignment.center,
     decoration: BoxDecoration(
-      color: inverted ? AppColors.onPrimary : AppColors.ink,
+      color: inverted ? AppColors.primary : AppColors.ink,
       shape: BoxShape.circle,
     ),
     child: Text(
       number?.toString() ?? '–',
-      style: TextStyle(
-        color: inverted ? AppColors.primary : AppColors.canvas,
+      style: const TextStyle(
+        color: AppColors.canvas,
         fontWeight: FontWeight.w800,
         fontSize: 13,
       ),
@@ -667,10 +702,17 @@ class _SectionCard extends StatelessWidget {
             title,
             style: Theme.of(
               context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            ).textTheme.titleLarge?.copyWith(fontSize: 23),
           ),
           const SizedBox(height: 2),
-          Text(subtitle, style: const TextStyle(fontSize: 13)),
+          Text(
+            subtitle,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: AppColors.inkSoft,
+            ),
+          ),
           const SizedBox(height: 10),
           child,
         ],
@@ -704,7 +746,7 @@ class _LiveStatsCard extends StatelessWidget {
                   : 'En vivo · ${player!.shortName}',
               style: Theme.of(
                 context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ).textTheme.titleLarge?.copyWith(fontSize: 23),
             ),
             const SizedBox(height: 8),
             if (!hasData)
@@ -761,9 +803,14 @@ class _IndicatorRow extends StatelessWidget {
     child: Row(
       children: [
         Expanded(child: Text(label, style: const TextStyle(fontSize: 15))),
+        const SizedBox(width: 8),
         Text(
           value,
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: AppColors.primary,
+          ),
         ),
       ],
     ),
