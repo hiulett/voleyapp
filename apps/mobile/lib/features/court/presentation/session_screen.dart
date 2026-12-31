@@ -377,9 +377,9 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              isOpen
-                  ? 'En curso · $totalPending por sincronizar'
-                  : 'Sesión cerrada',
+              isOpen ? (totalPending > 0 ? 'EN CURSO · $totalPending PENDIENTES' : 'EN CURSO') : 'SESIÓN CERRADA',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
@@ -499,19 +499,23 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                       children: [
                         Icon(
                           _fundamentalIcon(fundamental.fundamental),
-                          size: 26,
+                          size: 25,
                           color: (isOpen && selected != null)
                               ? AppColors.primary
                               : AppColors.inkSoft,
                         ),
-                        const SizedBox(width: 10),
-                        Flexible(
-                          child: Text(
-                            fundamental.label,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              fundamental.label,
+                              maxLines: 1,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
                         ),
