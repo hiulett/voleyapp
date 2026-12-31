@@ -183,4 +183,188 @@ class ApiClient {
       ),
     );
   }
+
+  // ------------------------------------------------------------------ progreso (Fase 3)
+
+  Future<Map<String, dynamic>> playerStats(
+    String playerId, {
+    required String sessionType,
+    String groupBy = 'week',
+  }) async {
+    final from = DateTime.now()
+        .toUtc()
+        .subtract(const Duration(days: 120))
+        .toIso8601String();
+    final to = DateTime.now()
+        .toUtc()
+        .add(const Duration(days: 2))
+        .toIso8601String();
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/stats/players/$playerId',
+        queryParameters: {
+          'sessionType': sessionType,
+          'groupBy': groupBy,
+          'from': from,
+          'to': to,
+        },
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<List<dynamic>> playerGoals(String playerId) async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>(
+        '/api/v1/players/$playerId/goals',
+        options: _options(),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<Map<String, dynamic>> createGoal(
+    String playerId,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/players/$playerId/goals',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<void> cancelGoal(String playerId, String goalId) async {
+    await _run(
+      () => _dio.post<dynamic>(
+        '/api/v1/players/$playerId/goals/$goalId/cancel',
+        options: _options(),
+      ),
+    );
+  }
+
+  Future<List<dynamic>> badgeDefinitions() async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>('/api/v1/badges', options: _options()),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<List<dynamic>> playerBadges(String playerId) async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>(
+        '/api/v1/players/$playerId/badges',
+        options: _options(),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<Map<String, dynamic>> evaluateProgress() async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/badges/evaluate',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> awardBadge(
+    String badgeDefinitionId,
+    String playerId,
+    String reason,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/badges/$badgeDefinitionId/award',
+        data: {'playerId': playerId, 'reason': reason},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> potwSuggestions(
+    String teamId,
+    String weekStart,
+  ) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/teams/$teamId/player-of-week/suggestions',
+        queryParameters: {'weekStart': weekStart},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<List<dynamic>> potwList(String teamId) async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>(
+        '/api/v1/teams/$teamId/player-of-week',
+        options: _options(),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<List<dynamic>> potwHistory(String teamId) async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>(
+        '/api/v1/teams/$teamId/player-of-week/history',
+        options: _options(),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<Map<String, dynamic>> selectPotw(
+    String teamId, {
+    String? weekStart,
+    required String playerId,
+    required String reason,
+  }) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/teams/$teamId/player-of-week',
+        data: {'weekStart': weekStart, 'playerId': playerId, 'reason': reason},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<List<dynamic>> notifications({int limit = 50}) async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>(
+        '/api/v1/notifications',
+        queryParameters: {'limit': limit},
+        options: _options(),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<void> markNotificationRead(String id) async {
+    await _run(
+      () => _dio.post<dynamic>(
+        '/api/v1/notifications/$id/read',
+        options: _options(),
+      ),
+    );
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    await _run(
+      () => _dio.post<dynamic>(
+        '/api/v1/notifications/read-all',
+        options: _options(),
+      ),
+    );
+  }
 }
