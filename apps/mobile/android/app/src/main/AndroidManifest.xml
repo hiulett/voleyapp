@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- La app de cancha necesita internet para iniciar sesión, sincronizar y consultar cuotas/progreso.
+         (El template de Flutter solo declara INTERNET en debug/profile; en release debe ir en el manifiesto principal.) -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application
         android:label="VoleyApp"
         android:name="${applicationName}"
