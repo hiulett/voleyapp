@@ -241,7 +241,7 @@ public static class PlayerOfWeekEndpoints
         }
 
         await audit.LogAsync(
-            ac.AcademyId, ac.UserId, ac.MembershipId, "attitude.recorded", "attitude", $"{sessionId}:{playerId}",
+            ac.AcademyId, ac.UserId, ac.MembershipId, "attitude.recorded", "attitude", sessionId.ToString(),
             after: new { sessionId, playerId, req.Score },
             ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         await db.SaveChangesAsync(ct);
