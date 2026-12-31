@@ -52,9 +52,18 @@ public sealed class FeeService(
         var now = clock.UtcNow;
         var created = 0;
         var start = fee.StartsOn;
+
+        // "Desde su ingreso" solo aplica a quien entra cuando la cuota ya estaba corriendo (ya existían cargos).
+        // Las participantes inscritas antes de que la cuota arranque se cobran desde la fecha de inicio de la cuota.
         if (participant.StartMode == LateJoinMode.FromJoin && participant.JoinedOn > start)
         {
-            start = participant.JoinedOn;
+            var firstChargeCreatedAt = await db.FeeCharges
+                .Where(c => c.FeeId == fee.Id)
+                .MinAsync(c => (DateTimeOffset?)c.CreatedAt, ct);
+            if (firstChargeCreatedAt is not null && participant.CreatedAt > firstChargeCreatedAt.Value)
+            {
+                start = participant.JoinedOn;
+            }
         }
 
         switch (fee.Frequency)
