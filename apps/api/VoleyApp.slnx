@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/VoleyApp.Api/VoleyApp.Api.csproj" />
+    <Project Path="src/VoleyApp.Application/VoleyApp.Application.csproj" />
+    <Project Path="src/VoleyApp.Domain/VoleyApp.Domain.csproj" />
+    <Project Path="src/VoleyApp.Infrastructure/VoleyApp.Infrastructure.csproj" />
+    <Project Path="src/VoleyApp.Worker/VoleyApp.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/VoleyApp.Domain.Tests/VoleyApp.Domain.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,30 @@
+# PostgreSQL local para desarrollo (no usar en producción; producción vive en Coolify).
+#
+# Uso:
+#   docker compose -f infra/compose/docker-compose.dev.yml up -d
+#   docker exec -i voley-postgres-dev psql -U voley_admin -d voleyapp -v ON_ERROR_STOP=1 -v app_rw_password="dev_app_rw" < infra/db/001_bootstrap.sql
+#   (luego, en apps/api: dotnet ef database update --project src/VoleyApp.Infrastructure --startup-project src/VoleyApp.Infrastructure)
+#
+# Variables de entorno usadas por la API (apps/api):
+#   ConnectionStrings__Default="Host=localhost;Port=5432;Database=voleyapp;Username=app_rw;Password=dev_app_rw"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: voley-postgres-dev
+    environment:
+      POSTGRES_USER: voley_admin
+      POSTGRES_PASSWORD: ${VOLEY_DEV_DB_PASSWORD:-voley_dev_admin}
+      POSTGRES_DB: voleyapp
+    ports:
+      - "5432:5432"
+    volumes:
+      - voley_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voley_admin -d voleyapp"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  voley_pgdata:

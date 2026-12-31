@@ -1,0 +1,22 @@
+# Secretos y configuración local (nunca versionar)
+.secrets/
+.env
+.env.*
+!.env.example
+appsettings.*.local.json
+*.local.txt
+
+# Backend .NET
+bin/
+obj/
+*.user
+
+# Flutter / Android
+.dart_tool/
+build/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+*.jks
+*.keystore
+key.properties
