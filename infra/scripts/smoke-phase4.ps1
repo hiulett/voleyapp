@@ -253,7 +253,8 @@ Check "entregar fuera del orden del sorteo = 409" ($wrong.Status -eq 409) "statu
 $del1 = CallApi "POST" "/api/v1/fees/$feeId/deliveries" @{ playerId = $order1[0]; roundNo = 1 } $coach $academyId
 Check "primera entrega ronda 1 (B/.12.50) = 201 y caja 2.50" ($del1.Status -eq 201 -and (Close-Number $del1.Json.delivery.unitCost 12.5) -and (Close-Number $del1.Json.potBalance 2.5)) "status=$($del1.Status) pot=$($del1.Json.potBalance) body=$($del1.Json | ConvertTo-Json -Compress -Depth 4)"
 $del2Poor = CallApi "POST" "/api/v1/fees/$feeId/deliveries" @{ playerId = $order1[1]; roundNo = 1 } $coach $academyId
-Check "segunda entrega sin fondos suficientes = 409 (faltante visible)" ($del2Poor.Status -eq 409 -and ([string]$del2Poor.Json.detail) -match "Fondos insuficientes") "status=$($del2Poor.Status) detail=$($del2Poor.Json.detail)"
+$poorMsg = ([string]$del2Poor.Json.detail) + " " + ([string]$del2Poor.Json.title)
+Check "segunda entrega sin fondos suficientes = 409 (faltante visible)" ($del2Poor.Status -eq 409 -and $poorMsg -match "Fondos insuficientes") "status=$($del2Poor.Status) msg=$poorMsg"
 $delId1 = $del1.Json.delivery.id
 
 $payExtra1 = CallApi "POST" "/api/v1/fees/$feeId/payments" @{ playerId = $p1Id; amount = 10; method = "cash" } $coach $academyId
