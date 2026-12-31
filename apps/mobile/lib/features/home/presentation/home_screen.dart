@@ -1,73 +1,425 @@
-import 'package:flutter/material.dart';
-import 'package:voley_app/app/theme.dart';
-import 'package:voley_app/core/config/app_config.dart';
+import 'dart:async';
 
-/// Pantalla inicial del esqueleto (Fase 0). Se reemplaza en la Fase 1 por el inicio
-/// por rol/contexto (entrenador, acudiente, jugadora, administrador).
-class HomeScreen extends StatelessWidget {
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../app/theme.dart';
+import '../../../core/auth/auth_controller.dart';
+import '../../../core/models/models.dart';
+import '../../../core/sync/sync_controller.dart';
+import '../../../core/utils/format.dart';
+import '../../court/presentation/session_screen.dart';
+import '../../sync/presentation/conflicts_screen.dart';
+
+class _HomeData {
+  _HomeData({
+    required this.teams,
+    required this.counts,
+    required this.openSessions,
+    required this.occurrences,
+    required this.failed,
+    required this.conflicts,
+  });
+
+  final List<TeamRow> teams;
+  final Map<String, int> counts;
+  final List<SessionRow> openSessions;
+  final List<OccurrenceRow> occurrences;
+  final List<Map<String, dynamic>> failed;
+  final List<Map<String, dynamic>> conflicts;
+}
+
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  Future<_HomeData>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(syncControllerProvider.notifier).refreshAll();
+    });
+  }
+
+  Future<_HomeData> _load() async {
+    final db = ref.read(localDbProvider);
+    final teams = await db.teams();
+    final counts = <String, int>{};
+    for (final team in teams) {
+      counts[team.id] = (await db.playersOfTeam(team.id)).length;
+    }
+    return _HomeData(
+      teams: teams,
+      counts: counts,
+      openSessions: await db.openSessions(),
+      occurrences: await db.upcomingOccurrences(limit: 8),
+      failed: await db.failedOutbox(),
+      conflicts: await db.conflicts(),
+    );
+  }
+
+  void _reload() {
+    setState(() => _future = _load());
+  }
+
+  Future<void> _syncNow() async {
+    await ref.read(syncControllerProvider.notifier).refreshAll();
+    _reload();
+  }
+
+  Future<void> _startPractice(TeamRow team) async {
+    final db = ref.read(localDbProvider);
+    final sessionId = await db.startLocalSession(team.id);
+    await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SessionScreen(sessionId: sessionId),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
+  Future<void> _openSession(String sessionId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SessionScreen(sessionId: sessionId),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
+  Future<void> _openConflicts() async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const ConflictsScreen()));
+    if (mounted) _reload();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
+    final auth = ref.watch(authControllerProvider);
+    final sync = ref.watch(syncControllerProvider);
+
+    ref.listen<SyncState>(syncControllerProvider, (previous, next) {
+      if (previous?.syncing == true && !next.syncing) {
+        _reload();
+      }
+    });
 
     return Scaffold(
-      appBar: AppBar(title: const Text(AppConfig.appName)),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('VoleyApp'),
+            Text(
+              '${auth.membership?.academyName ?? ''} · ${auth.membership?.roleLabel ?? ''}',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Sincronizar ahora',
+            icon: sync.syncing
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 3),
+                  )
+                : const Icon(Icons.sync),
+            onPressed: sync.syncing ? null : _syncNow,
+          ),
+          IconButton(
+            tooltip: 'Cerrar sesión',
+            icon: const Icon(Icons.logout),
+            onPressed: () => ref.read(authControllerProvider.notifier).logout(),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _syncNow,
+        child: FutureBuilder<_HomeData>(
+          future: _future,
+          builder: (context, snapshot) {
+            final data = snapshot.data;
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                _SyncBanner(sync: sync, hasData: data != null),
+                if (data == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else ...[
+                  if (sync.conflicts > 0 || data.conflicts.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Card(
+                      color: const Color(0xFFFFF4E5),
+                      child: ListTile(
+                        minTileHeight: 60,
+                        leading: const Icon(
+                          Icons.warning_amber_rounded,
+                          color: Color(0xFF8A4B00),
+                        ),
+                        title: Text(
+                          'Conflictos por resolver (${sync.conflicts > 0 ? sync.conflicts : data.conflicts.length})',
+                        ),
+                        subtitle: const Text(
+                          'Otra persona modificó el mismo registro. Decide cuál versión conservar.',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _openConflicts,
+                      ),
+                    ),
+                  ],
+                  if (data.failed.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _FailedOutboxCard(
+                      rows: data.failed,
+                      onDiscard: (id) async {
+                        await ref
+                            .read(syncControllerProvider.notifier)
+                            .discardFailed(id);
+                        _reload();
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  _SectionTitle('Equipos'),
+                  if (data.teams.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        'Aún no hay equipos en este dispositivo. Desliza hacia abajo para sincronizar.',
+                      ),
+                    ),
+                  for (final team in data.teams)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      team.name,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${data.counts[team.id] ?? 0} jugadoras${team.seasonLabel.isEmpty ? '' : ' · ${team.seasonLabel}'}',
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(150, 56),
+                                ),
+                                onPressed: () => _startPractice(team),
+                                icon: const Icon(Icons.play_arrow_rounded),
+                                label: const Text('Iniciar práctica'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (data.openSessions.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    _SectionTitle('Sesiones abiertas'),
+                    for (final session in data.openSessions)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Card(
+                          child: ListTile(
+                            minTileHeight: 64,
+                            leading: const Icon(
+                              Icons.sports_volleyball,
+                              color: AppColors.primary,
+                            ),
+                            title: Text(
+                              '${session.teamName} · ${formatTime(session.startedAt)}',
+                            ),
+                            subtitle: Text(
+                              session.sessionType == 'Match'
+                                  ? 'Partido'
+                                  : 'Práctica',
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _openSession(session.id),
+                          ),
+                        ),
+                      ),
+                  ],
+                  if (data.occurrences.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    _SectionTitle('Próximos eventos'),
+                    for (final occ in data.occurrences)
+                      Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: ListTile(
+                          leading: Icon(
+                            occ.type == 'Match'
+                                ? Icons.emoji_events_outlined
+                                : Icons.event_outlined,
+                            color: AppColors.primary,
+                          ),
+                          title: Text(occ.title),
+                          subtitle: Text(formatDateTime(occ.startsAt)),
+                        ),
+                      ),
+                  ],
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      text,
+      style: Theme.of(
+        context,
+      ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+    ),
+  );
+}
+
+class _SyncBanner extends StatelessWidget {
+  const _SyncBanner({required this.sync, required this.hasData});
+
+  final SyncState sync;
+  final bool hasData;
+
+  @override
+  Widget build(BuildContext context) {
+    Color background;
+    Color foreground;
+    IconData icon;
+    String text;
+
+    if (sync.syncing) {
+      background = const Color(0xFFE8EEF9);
+      foreground = AppColors.ink;
+      icon = Icons.sync;
+      text = 'Sincronizando…';
+    } else if (sync.error != null) {
+      background = const Color(0xFFFFF4E5);
+      foreground = const Color(0xFF6B3A00);
+      icon = Icons.cloud_off_outlined;
+      text =
+          'Sin conexión · ${sync.pending} cambio${sync.pending == 1 ? '' : 's'} pendiente${sync.pending == 1 ? '' : 's'}';
+    } else {
+      background = const Color(0xFFE7F4E9);
+      foreground = AppColors.success;
+      icon = Icons.cloud_done_outlined;
+      text = sync.pending > 0
+          ? 'Al día · ${sync.pending} pendiente${sync.pending == 1 ? '' : 's'} por enviar'
+          : 'Al día · todo sincronizado';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: foreground),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  text,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: foreground,
+                    fontSize: 16,
+                  ),
+                ),
+                if (sync.error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Los cambios quedan guardados en el teléfono y se enviarán al recuperar la conexión.',
+                      style: TextStyle(color: foreground, fontSize: 13),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FailedOutboxCard extends StatelessWidget {
+  const _FailedOutboxCard({required this.rows, required this.onDiscard});
+
+  final List<Map<String, dynamic>> rows;
+  final void Function(String mutationId) onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: const Color(0xFFFDECEC),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Fundaciones listas',
-              style: textTheme.headlineMedium?.copyWith(
+              'Cambios rechazados por el servidor (${rows.length})',
+              style: const TextStyle(
                 fontWeight: FontWeight.w800,
+                color: AppColors.danger,
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              'Fase 0 · Esqueleto de la app Android offline-first para academias de voleibol.',
-              style: textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 24),
-            const Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: Icon(Icons.cloud_outlined),
-                    title: Text('API'),
-                    subtitle: Text(AppConfig.apiBaseUrl),
-                  ),
-                  Divider(height: 1, color: AppColors.hairline),
-                  ListTile(
-                    leading: Icon(Icons.offline_bolt_outlined),
-                    title: Text('Modo sin conexión'),
-                    subtitle: Text(
-                      'Se habilita en la Fase 2 (asistencia y estadísticas).',
-                    ),
-                  ),
-                  Divider(height: 1, color: AppColors.hairline),
-                  ListTile(
-                    leading: Icon(Icons.verified_user_outlined),
-                    title: Text('Privacidad de menores'),
-                    subtitle: Text(
-                      'Consentimiento y permisos por rol desde la Fase 1.',
-                    ),
-                  ),
-                ],
+            for (final row in rows)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('${row['entity']} · ${row['op']}'),
+                subtitle: Text((row['error'] as String?) ?? 'Rechazado'),
+                trailing: TextButton(
+                  onPressed: () => onDiscard(row['mutation_id'] as String),
+                  child: const Text('Descartar'),
+                ),
               ),
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('El inicio de sesión llega en la Fase 1.'),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.login),
-              label: const Text('Iniciar sesión'),
-            ),
           ],
         ),
       ),
