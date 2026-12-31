@@ -46,6 +46,19 @@ public sealed class VoleyDbContext(DbContextOptions<VoleyDbContext> options) : D
     public DbSet<AttitudeEntry> AttitudeEntries => Set<AttitudeEntry>();
     public DbSet<Notification> Notifications => Set<Notification>();
 
+    // Fase 4: cuotas y libro mayor
+    public DbSet<Fee> Fees => Set<Fee>();
+    public DbSet<FeeParticipant> FeeParticipants => Set<FeeParticipant>();
+    public DbSet<FeeRuleAcceptance> FeeRuleAcceptances => Set<FeeRuleAcceptance>();
+    public DbSet<FeeCharge> FeeCharges => Set<FeeCharge>();
+    public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<PaymentReversal> PaymentReversals => Set<PaymentReversal>();
+    public DbSet<LedgerEntry> LedgerEntries => Set<LedgerEntry>();
+    public DbSet<FeeDelivery> FeeDeliveries => Set<FeeDelivery>();
+    public DbSet<FeeLotteryDraw> FeeLotteryDraws => Set<FeeLotteryDraw>();
+    public DbSet<FeeWithdrawal> FeeWithdrawals => Set<FeeWithdrawal>();
+    public DbSet<FeeEvent> FeeEvents => Set<FeeEvent>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(VoleyDbContext).Assembly);

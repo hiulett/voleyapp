@@ -158,6 +158,8 @@ app.MapGoalEndpoints();
 app.MapBadgeEndpoints();
 app.MapPlayerOfWeekEndpoints();
 app.MapNotificationEndpoints();
+app.MapFeeEndpoints();
+app.MapExportEndpoints();
 
 app.Run();
 

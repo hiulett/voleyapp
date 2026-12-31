@@ -188,7 +188,7 @@ public static class SessionEndpoints
     private static async Task<IResult> Close(
         Guid id,
         ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
-        IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+        IAuditService audit, VoleyApp.Infrastructure.Fees.FeeService feeService, IDateTimeProvider clock, CancellationToken ct)
     {
         await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
         var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == id, ct)
@@ -208,6 +208,9 @@ public static class SessionEndpoints
             ac.AcademyId, ac.UserId, ac.MembershipId, "session.closed", "session", session.Id.ToString(),
             ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         await db.SaveChangesAsync(ct);
+
+        // Cuotas por práctica: las asistentes (presente o tarde) reciben el cargo de esta sesión.
+        await feeService.GenerateForSessionAsync(session, ct);
 
         return Results.Ok(await BuildSummaryAsync(db, session, ct));
     }

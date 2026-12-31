@@ -1,0 +1,258 @@
+using System.Security.Claims;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using VoleyApp.Api.Http;
+using VoleyApp.Api.Services;
+using VoleyApp.Application.Abstractions;
+using VoleyApp.Domain;
+using VoleyApp.Infrastructure.Fees;
+using VoleyApp.Infrastructure.Persistence;
+using VoleyApp.Infrastructure.Reports;
+
+namespace VoleyApp.Api.Endpoints;
+
+/// <summary>Exportación de pagos/cuotas y estadísticas a Excel y PDF para el personal autorizado.</summary>
+public static class ExportEndpoints
+{
+    private static readonly string[] IndicatorColumns =
+    [
+        "Calidad saque", "n", "Aces %", "n", "Error saque %", "n", "Prom recepcion", "n",
+        "Recepcion perfecta %", "n", "Eficiencia ataque", "n", "Efectividad defensa", "n"
+    ];
+
+    public static void MapExportEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapGet("/api/v1/fees/{id:guid}/export", ExportFee).WithTags("Reports").RequireAuthorization();
+        app.MapGet("/api/v1/players/{playerId:guid}/stats/export", ExportPlayerStats).WithTags("Reports").RequireAuthorization();
+    }
+
+    private static async Task<IResult> ExportFee(
+        Guid id, string? format,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        FeeAccounting accounting, IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var fee = await db.Fees.FirstOrDefaultAsync(f => f.Id == id, ct) ?? throw new ApiException(404, "Cuota no encontrada.");
+        var isManager = ac.IsAdmin || (ac.IsCoach && fee.TeamId is not null && await ac.IsStaffOfTeamAsync(fee.TeamId.Value, ct));
+        if (!isManager)
+        {
+            throw new ApiException(403, "Solo el personal autorizado de la cuota puede exportar sus datos.");
+        }
+
+        var fmt = (format ?? "xlsx").ToLowerInvariant();
+        var today = DateOnly.FromDateTime(clock.UtcNow.UtcDateTime);
+        var accounts = await accounting.GetAccountsAsync(fee.Id, today, ct);
+        var names = await db.Players.AsNoTracking().ToDictionaryAsync(p => p.Id, p => p.FullName, ct);
+        var deliveries = await db.FeeDeliveries.AsNoTracking().Where(d => d.FeeId == fee.Id).OrderBy(d => d.RoundNo).ThenBy(d => d.DeliveredOn).ToListAsync(ct);
+        var pot = await accounting.PotBalanceAsync(fee.Id, ct);
+        var collected = await accounting.CollectedAsync(fee.Id, ct);
+
+        var charges = accounts.Values
+            .SelectMany(a => a.Charges.Select(c => (Player: names.TryGetValue(a.Participant.PlayerId, out var n) ? n : string.Empty, State: c)))
+            .OrderBy(x => x.Player).ThenBy(x => x.State.Charge.DueDate).ToList();
+
+        if (fmt == "pdf")
+        {
+            var lines = new List<string>
+            {
+                $"Proposito: {fee.Purpose}",
+                $"Monto: B/. {fee.Amount:0.00} ({fee.Frequency}) - Estado: {fee.Status} - Metodo de entrega: {fee.DeliveryMethod}",
+                $"Recaudado neto: B/. {collected:0.00} - Saldo de la cuota: B/. {pot:0.00} - Gastos/entregas: B/. {collected - pot:0.00}",
+                $"Generado: {clock.UtcNow:yyyy-MM-dd HH:mm} UTC - Participantes: {accounts.Count}",
+                string.Empty,
+                "Estado por participante (participante | periodo | vence | monto | exonerado | pagado | saldo | estado):"
+            };
+            foreach (var (player, c) in charges)
+            {
+                lines.Add($"{player} | {c.Charge.PeriodKey} | {c.Charge.DueDate:yyyy-MM-dd} | {c.Charge.Amount:0.00} | {c.ExemptApplied:0.00} | {c.PaidApplied:0.00} | {c.Outstanding:0.00} | {c.Status}");
+            }
+
+            lines.Add(string.Empty);
+            lines.Add("Entregas de balon:");
+            if (deliveries.Count == 0)
+            {
+                lines.Add("Sin entregas registradas.");
+            }
+
+            foreach (var d in deliveries)
+            {
+                lines.Add($"Ronda {d.RoundNo} | {(names.TryGetValue(d.PlayerId, out var n) ? n : string.Empty)} | B/. {d.UnitCost:0.00} | {d.DeliveredOn:yyyy-MM-dd} | confirmada: {(d.GuardianConfirmedAt != null ? "si" : "no")}");
+            }
+
+            var pdf = SimplePdfWriter.Build($"Reporte de cuota - {fee.Name}", lines);
+            return Results.File(pdf, "application/pdf", $"cuota-{Slug(fee.Name)}.pdf");
+        }
+
+        var summaryRows = new List<object?[]>
+        {
+            new object?[] { "Cuota", fee.Name },
+            new object?[] { "Proposito", fee.Purpose },
+            new object?[] { "Monto", fee.Amount },
+            new object?[] { "Frecuencia", fee.Frequency.ToString() },
+            new object?[] { "Estado", fee.Status.ToString() },
+            new object?[] { "Metodo de entrega", fee.DeliveryMethod.ToString() },
+            new object?[] { "Recaudado neto", collected },
+            new object?[] { "Saldo de la cuota (pagos - compras - devoluciones)", pot },
+            new object?[] { "Gastos/entregas", collected - pot },
+            new object?[] { "Generado (UTC)", clock.UtcNow.ToString("yyyy-MM-dd HH:mm") }
+        };
+        var chargeRows = charges.Select(x => new object?[]
+            {
+                x.Player, x.State.Charge.PeriodKey, x.State.Charge.PeriodStart.ToString("yyyy-MM-dd"), x.State.Charge.DueDate.ToString("yyyy-MM-dd"),
+                x.State.Charge.Amount, x.State.ExemptApplied, x.State.PaidApplied, x.State.Outstanding, x.State.Status
+            }).ToList();
+        var deliveryRows = deliveries.Select(d => new object?[]
+            {
+                d.RoundNo, names.TryGetValue(d.PlayerId, out var n) ? n : string.Empty, d.UnitCost, d.DeliveredOn.ToString("yyyy-MM-dd"),
+                d.GuardianConfirmedAt != null ? "Si" : "No", d.Notes ?? string.Empty
+            }).ToList();
+
+        var xlsx = ReportService.Xlsx(
+        [
+            new ReportService.Sheet("Resumen", ["Campo", "Valor"], summaryRows),
+            new ReportService.Sheet("Cargos", ["Participante", "Periodo", "Inicio", "Vence", "Monto", "Exonerado", "Pagado", "Saldo", "Estado"], chargeRows),
+            new ReportService.Sheet("Entregas", ["Ronda", "Participante", "Costo", "Fecha", "Confirmada", "Notas"], deliveryRows)
+        ]);
+
+        return Results.File(xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"cuota-{Slug(fee.Name)}.xlsx");
+    }
+
+    private sealed record StatRow(Fundamental Fundamental, int Rating, DateTimeOffset StartedAt, Guid SessionId, SessionType SessionType);
+
+    private static async Task<IResult> ExportPlayerStats(
+        Guid playerId, string? format,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var player = await db.Players.AsNoTracking().FirstOrDefaultAsync(p => p.Id == playerId, ct) ?? throw new ApiException(404, "Jugadora no encontrada.");
+        if (!await ac.StaffCoversPlayerAsync(playerId, ct))
+        {
+            throw new ApiException(403, "Solo el personal autorizado de la jugadora puede exportar sus estadísticas.");
+        }
+
+        var raw = await (
+            from a in db.ActionEntries.AsNoTracking()
+            join s in db.Sessions.AsNoTracking() on a.SessionId equals s.Id
+            where a.PlayerId == playerId && a.VoidedAt == null
+            select new { a.Fundamental, a.Rating, s.StartedAt, s.Id, s.SessionType }).ToListAsync(ct);
+        var rows = raw.Select(x => new StatRow(x.Fundamental, x.Rating, x.StartedAt, x.Id, x.SessionType)).ToList();
+        var practice = rows.Where(r => r.SessionType != SessionType.Match).ToList();
+        var match = rows.Where(r => r.SessionType == SessionType.Match).ToList();
+
+        StatIndicators Indicators(IEnumerable<StatRow> source) =>
+            StatsCalculator.Compute(ActionAggregate.FromActions(source.Select(r => (r.Fundamental, r.Rating))));
+
+        object?[] IndicatorCells(StatIndicators ind) =>
+        [
+            ind.ServeQuality.Value, ind.ServeQuality.Attempts, ind.ServeAcesPct.Value, ind.ServeAcesPct.Attempts,
+            ind.ServeErrorPct.Value, ind.ServeErrorPct.Attempts, ind.ReceptionAverage.Value, ind.ReceptionAverage.Attempts,
+            ind.ReceptionPerfectPct.Value, ind.ReceptionPerfectPct.Attempts, ind.AttackEfficiency.Value, ind.AttackEfficiency.Attempts,
+            ind.DefenseEffectiveness.Value, ind.DefenseEffectiveness.Attempts
+        ];
+
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(ac.AcademyTimezone);
+        DateOnly LocalDate(DateTimeOffset instant) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, tz).DateTime);
+        DateOnly StartOfWeek(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+
+        var weeklyPractice = practice.GroupBy(r => StartOfWeek(LocalDate(r.StartedAt))).OrderBy(g => g.Key).ToList();
+        var weeklyMatch = match.GroupBy(r => StartOfWeek(LocalDate(r.StartedAt))).OrderBy(g => g.Key).ToList();
+
+        var fmt = (format ?? "xlsx").ToLowerInvariant();
+        if (fmt == "pdf")
+        {
+            var lines = new List<string>
+            {
+                $"Generado: {clock.UtcNow:yyyy-MM-dd HH:mm} UTC - Solo comparacion contra el historial de la jugadora",
+                string.Empty,
+                "TOTALES - PRACTICAS (valor | intentos n):"
+            };
+            void AddIndicators(List<string> target, StatIndicators ind)
+            {
+                target.Add($"  Calidad de saque: {ind.ServeQuality.Value?.ToString("0.00") ?? "Sin datos"} | n={ind.ServeQuality.Attempts}");
+                target.Add($"  Puntos directos de saque: {ind.ServeAcesPct.Value?.ToString("0.00") ?? "Sin datos"}% | n={ind.ServeAcesPct.Attempts}");
+                target.Add($"  Error de saque: {ind.ServeErrorPct.Value?.ToString("0.00") ?? "Sin datos"}% | n={ind.ServeErrorPct.Attempts}");
+                target.Add($"  Promedio de recepcion: {ind.ReceptionAverage.Value?.ToString("0.00") ?? "Sin datos"} | n={ind.ReceptionAverage.Attempts}");
+                target.Add($"  Recepcion perfecta: {ind.ReceptionPerfectPct.Value?.ToString("0.00") ?? "Sin datos"}% | n={ind.ReceptionPerfectPct.Attempts}");
+                target.Add($"  Eficiencia de ataque: {ind.AttackEfficiency.Value?.ToString("0.0000") ?? "Sin datos"} | n={ind.AttackEfficiency.Attempts}");
+                target.Add($"  Efectividad de defensa: {ind.DefenseEffectiveness.Value?.ToString("0.00") ?? "Sin datos"}% | n={ind.DefenseEffectiveness.Attempts}");
+            }
+
+            AddIndicators(lines, Indicators(practice));
+            lines.Add(string.Empty);
+            lines.Add("TOTALES - PARTIDOS:");
+            AddIndicators(lines, Indicators(match));
+            lines.Add(string.Empty);
+            lines.Add("SEMANAS - PRACTICAS (semana | calidad saque n | prom recepcion n | eficiencia ataque n | efectividad defensa n):");
+            foreach (var g in weeklyPractice)
+            {
+                var ind = Indicators(g);
+                lines.Add($"  {g.Key:yyyy-MM-dd} | {ind.ServeQuality.Value?.ToString("0.00") ?? "-"} n={ind.ServeQuality.Attempts} | {ind.ReceptionAverage.Value?.ToString("0.00") ?? "-"} n={ind.ReceptionAverage.Attempts} | {ind.AttackEfficiency.Value?.ToString("0.000") ?? "-"} n={ind.AttackEfficiency.Attempts} | {ind.DefenseEffectiveness.Value?.ToString("0.0") ?? "-"} n={ind.DefenseEffectiveness.Attempts}");
+            }
+
+            lines.Add(string.Empty);
+            lines.Add("SEMANAS - PARTIDOS:");
+            foreach (var g in weeklyMatch)
+            {
+                var ind = Indicators(g);
+                lines.Add($"  {g.Key:yyyy-MM-dd} | {ind.ServeQuality.Value?.ToString("0.00") ?? "-"} n={ind.ServeQuality.Attempts} | {ind.ReceptionAverage.Value?.ToString("0.00") ?? "-"} n={ind.ReceptionAverage.Attempts} | {ind.AttackEfficiency.Value?.ToString("0.000") ?? "-"} n={ind.AttackEfficiency.Attempts} | {ind.DefenseEffectiveness.Value?.ToString("0.0") ?? "-"} n={ind.DefenseEffectiveness.Attempts}");
+            }
+
+            var pdf = SimplePdfWriter.Build($"Estadisticas - {player.FullName}", lines);
+            return Results.File(pdf, "application/pdf", $"estadisticas-{Slug(player.FullName)}.pdf");
+        }
+
+        var totalsRows = new List<object?[]>
+        {
+            new object?[] { "Practicas", "Calidad saque", Indicators(practice).ServeQuality.Value, Indicators(practice).ServeQuality.Attempts },
+            new object?[] { "Partidos", "Calidad saque", Indicators(match).ServeQuality.Value, Indicators(match).ServeQuality.Attempts }
+        };
+        var headers = new List<string> { "Semana", "Sesiones" };
+        headers.AddRange(IndicatorColumns);
+
+        object?[] WeeklyRow(IGrouping<DateOnly, StatRow> g)
+        {
+            var ind = Indicators(g);
+            var cells = new List<object?> { g.Key.ToString("yyyy-MM-dd"), g.Select(r => r.SessionId).Distinct().Count() };
+            cells.AddRange(IndicatorCells(ind));
+            return cells.ToArray();
+        }
+
+        var weeklyPracticeRows = weeklyPractice.Select(WeeklyRow).ToList();
+        var weeklyMatchRows = weeklyMatch.Select(WeeklyRow).ToList();
+
+        var summaryRows = new List<object?[]>();
+        void AddSummary(string type, StatIndicators ind)
+        {
+            summaryRows.Add([type, "Calidad de saque", ind.ServeQuality.Value, ind.ServeQuality.Attempts]);
+            summaryRows.Add([type, "Puntos directos de saque (%)", ind.ServeAcesPct.Value, ind.ServeAcesPct.Attempts]);
+            summaryRows.Add([type, "Error de saque (%)", ind.ServeErrorPct.Value, ind.ServeErrorPct.Attempts]);
+            summaryRows.Add([type, "Promedio de recepcion", ind.ReceptionAverage.Value, ind.ReceptionAverage.Attempts]);
+            summaryRows.Add([type, "Recepcion perfecta (%)", ind.ReceptionPerfectPct.Value, ind.ReceptionPerfectPct.Attempts]);
+            summaryRows.Add([type, "Eficiencia de ataque", ind.AttackEfficiency.Value, ind.AttackEfficiency.Attempts]);
+            summaryRows.Add([type, "Efectividad de defensa (%)", ind.DefenseEffectiveness.Value, ind.DefenseEffectiveness.Attempts]);
+        }
+
+        AddSummary("Practicas", Indicators(practice));
+        AddSummary("Partidos", Indicators(match));
+
+        var xlsx = ReportService.Xlsx(
+        [
+            new ReportService.Sheet("Totales", ["Tipo", "Indicador", "Valor", "Intentos (n)"], summaryRows),
+            new ReportService.Sheet("Semanal practicas", headers.ToArray(), weeklyPracticeRows),
+            new ReportService.Sheet("Semanal partidos", headers.ToArray(), weeklyMatchRows)
+        ]);
+        return Results.File(xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"estadisticas-{Slug(player.FullName)}.xlsx");
+    }
+
+    private static string Slug(string value)
+    {
+        var sb = new StringBuilder();
+        foreach (var ch in value.Trim())
+        {
+            sb.Append(char.IsLetterOrDigit(ch) ? char.ToLowerInvariant(ch) : '-');
+        }
+
+        return sb.ToString().Trim('-');
+    }
+}

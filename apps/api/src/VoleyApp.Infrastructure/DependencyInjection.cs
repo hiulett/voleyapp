@@ -27,6 +27,8 @@ public static partial class DependencyInjection
         services.AddScoped<VoleyApp.Infrastructure.Progress.GoalEvaluator>();
         services.AddScoped<VoleyApp.Infrastructure.Progress.BadgeEvaluator>();
         services.AddScoped<VoleyApp.Infrastructure.Progress.PlayerOfWeekSuggester>();
+        services.AddScoped<VoleyApp.Infrastructure.Fees.FeeAccounting>();
+        services.AddScoped<VoleyApp.Infrastructure.Fees.FeeService>();
         services.AddScoped<TenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
         services.AddScoped<TenantConnectionInterceptor>();

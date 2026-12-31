@@ -86,7 +86,7 @@ public static class SyncEndpoints
     private static async Task<IResult> Push(
         SyncPushRequest req,
         ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
-        IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+        IAuditService audit, VoleyApp.Infrastructure.Fees.FeeService feeService, IDateTimeProvider clock, CancellationToken ct)
     {
         await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
         if (!ac.IsAdmin && !ac.IsStaff)
@@ -133,7 +133,7 @@ public static class SyncEndpoints
 
             try
             {
-                result = await ApplyOneAsync(ac, db, audit, mutation, entity, op, deviceId, teamIds, now, ct);
+                result = await ApplyOneAsync(ac, db, audit, feeService, mutation, entity, op, deviceId, teamIds, now, ct);
                 await db.SaveChangesAsync(ct);
             }
             catch (ApiException ex)
@@ -162,7 +162,8 @@ public static class SyncEndpoints
     }
 
     private static async Task<SyncMutationResult> ApplyOneAsync(
-        AcademyContext ac, VoleyDbContext db, IAuditService audit, SyncMutationDto m, string entity, string op,
+        AcademyContext ac, VoleyDbContext db, IAuditService audit, VoleyApp.Infrastructure.Fees.FeeService feeService,
+        SyncMutationDto m, string entity, string op,
         string deviceId, HashSet<Guid> teamIds, DateTimeOffset now, CancellationToken ct)
     {
         void RequireTeam(Guid teamId)
@@ -289,6 +290,8 @@ public static class SyncEndpoints
                     await audit.LogAsync(
                         ac.AcademyId, ac.UserId, ac.MembershipId, "session.closed", "session", session.Id.ToString(),
                         after: new { Source = "sync" }, ip: null, userAgent: null, cancellationToken: ct);
+                    // Cuotas por práctica: genera los cargos de las asistentes al cerrar la sesión (idempotente).
+                    await feeService.GenerateForSessionAsync(session, ct);
                     return new SyncMutationResult(m.MutationId, "applied", session.Id, session.Version, null, null);
                 }
 

@@ -103,9 +103,33 @@ public sealed class ProgressJobsService(
                 }
 
                 var badges = await badgeEvaluator.EvaluateAcademyAsync(academyId, ct);
+
+                // Cuotas semanales/mensuales: genera los cargos que falten hasta hoy para participantes activas.
+                var feeService = scope.ServiceProvider.GetRequiredService<VoleyApp.Infrastructure.Fees.FeeService>();
+                var chargeableFees = await db.Fees.AsNoTracking()
+                    .Where(f => f.Status == FeeStatus.Active && (f.Frequency == FeeFrequency.Weekly || f.Frequency == FeeFrequency.Monthly))
+                    .ToListAsync(ct);
+                var todayLocal = DateOnly.FromDateTime(now.UtcDateTime);
+                var chargesCreated = 0;
+                foreach (var fee in chargeableFees)
+                {
+                    var participants = await db.FeeParticipants
+                        .Where(p => p.FeeId == fee.Id && p.Status == FeeParticipantStatus.Active)
+                        .ToListAsync(ct);
+                    foreach (var participant in participants)
+                    {
+                        chargesCreated += await feeService.GenerateChargesUpToAsync(fee, participant, todayLocal, null, ct);
+                    }
+                }
+
+                if (chargesCreated > 0)
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+
                 logger.LogInformation(
-                    "Progreso evaluado para academia {AcademyId}: {Goals} metas logradas, {Badges} insignias nuevas.",
-                    academyId, achieved.Count, badges.Count);
+                    "Progreso evaluado para academia {AcademyId}: {Goals} metas logradas, {Badges} insignias nuevas, {Charges} cargos de cuota generados.",
+                    academyId, achieved.Count, badges.Count, chargesCreated);
             }
 
             // Recordatorios de ocurrencias en las próximas 24 horas.

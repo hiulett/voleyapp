@@ -1058,6 +1058,545 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.ToTable("event_occurrences", (string)null);
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.Fee", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<decimal?>("BallPrice")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("ball_price");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<string>("DeliveryMethod")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("delivery_method");
+
+                    b.Property<DateOnly?>("EndsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("ends_on");
+
+                    b.Property<string>("Frequency")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("frequency");
+
+                    b.Property<decimal?>("GoalAmount")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("goal_amount");
+
+                    b.Property<string>("GoalDescription")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("goal_description");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("purpose");
+
+                    b.Property<int>("RuleVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("rule_version");
+
+                    b.Property<string>("RulesText")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("rules_text");
+
+                    b.Property<DateOnly>("StartsOn")
+                        .HasColumnType("date")
+                        .HasColumnName("starts_on");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid?>("TeamId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("team_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_fees");
+
+                    b.HasIndex("TeamId")
+                        .HasDatabaseName("ix_fees_team_id");
+
+                    b.HasIndex("AcademyId", "Status")
+                        .HasDatabaseName("ix_fees_academy_id_status");
+
+                    b.ToTable("fees", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_fees_amount_positive", "amount > 0");
+
+                            t.HasCheckConstraint("ck_fees_purpose_required", "length(btrim(purpose)) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeCharge", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<DateOnly>("DueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("due_date");
+
+                    b.Property<Guid>("FeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_id");
+
+                    b.Property<string>("PeriodKey")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("period_key");
+
+                    b.Property<DateOnly>("PeriodStart")
+                        .HasColumnType("date")
+                        .HasColumnName("period_start");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_fee_charges");
+
+                    b.HasIndex("PlayerId")
+                        .HasDatabaseName("ix_fee_charges_player_id");
+
+                    b.HasIndex("AcademyId", "PlayerId")
+                        .HasDatabaseName("ix_fee_charges_academy_id_player_id");
+
+                    b.HasIndex("FeeId", "PlayerId", "PeriodKey")
+                        .IsUnique()
+                        .HasDatabaseName("ix_fee_charges_fee_id_player_id_period_key");
+
+                    b.ToTable("fee_charges", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeDelivery", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("DeliveredByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("delivered_by_user_id");
+
+                    b.Property<DateOnly>("DeliveredOn")
+                        .HasColumnType("date")
+                        .HasColumnName("delivered_on");
+
+                    b.Property<Guid>("FeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_id");
+
+                    b.Property<DateTimeOffset?>("GuardianConfirmedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("guardian_confirmed_at");
+
+                    b.Property<Guid?>("GuardianConfirmedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("guardian_confirmed_by_user_id");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("notes");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.Property<int>("RoundNo")
+                        .HasColumnType("integer")
+                        .HasColumnName("round_no");
+
+                    b.Property<decimal>("UnitCost")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("unit_cost");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_fee_deliveries");
+
+                    b.HasIndex("PlayerId")
+                        .HasDatabaseName("ix_fee_deliveries_player_id");
+
+                    b.HasIndex("AcademyId", "FeeId")
+                        .HasDatabaseName("ix_fee_deliveries_academy_id_fee_id");
+
+                    b.HasIndex("FeeId", "PlayerId", "RoundNo")
+                        .IsUnique()
+                        .HasDatabaseName("ix_fee_deliveries_fee_id_player_id_round_no");
+
+                    b.ToTable("fee_deliveries", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<Guid?>("ActorUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("actor_user_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("FeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_id");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("payload_json");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("type");
+
+                    b.HasKey("Id")
+                        .HasName("pk_fee_events");
+
+                    b.HasIndex("FeeId")
+                        .HasDatabaseName("ix_fee_events_fee_id");
+
+                    b.HasIndex("AcademyId", "FeeId")
+                        .HasDatabaseName("ix_fee_events_academy_id_fee_id");
+
+                    b.ToTable("fee_events", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeLotteryDraw", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<string>("Algorithm")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("algorithm");
+
+                    b.Property<DateTimeOffset>("DrawnAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("drawn_at");
+
+                    b.Property<Guid>("DrawnByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("drawn_by_user_id");
+
+                    b.Property<Guid>("FeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_id");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("method");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("result_json");
+
+                    b.Property<int>("RoundNo")
+                        .HasColumnType("integer")
+                        .HasColumnName("round_no");
+
+                    b.Property<string>("Seed")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("seed");
+
+                    b.HasKey("Id")
+                        .HasName("pk_fee_lottery_draws");
+
+                    b.HasIndex("FeeId", "RoundNo")
+                        .IsUnique()
+                        .HasDatabaseName("ix_fee_lottery_draws_fee_id_round_no");
+
+                    b.ToTable("fee_lottery_draws", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeParticipant", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("FeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_id");
+
+                    b.Property<DateOnly>("JoinedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("joined_on");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.Property<string>("StartMode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("start_mode");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.Property<DateOnly?>("WithdrawnOn")
+                        .HasColumnType("date")
+                        .HasColumnName("withdrawn_on");
+
+                    b.HasKey("Id")
+                        .HasName("pk_fee_participants");
+
+                    b.HasIndex("PlayerId")
+                        .HasDatabaseName("ix_fee_participants_player_id");
+
+                    b.HasIndex("AcademyId", "PlayerId")
+                        .HasDatabaseName("ix_fee_participants_academy_id_player_id");
+
+                    b.HasIndex("FeeId", "PlayerId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_fee_participants_fee_id_player_id");
+
+                    b.ToTable("fee_participants", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeRuleAcceptance", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<DateTimeOffset>("AcceptedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("accepted_at");
+
+                    b.Property<string>("EvidenceJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("evidence_json");
+
+                    b.Property<Guid>("FeeParticipantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_participant_id");
+
+                    b.Property<Guid>("GuardianUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("guardian_user_id");
+
+                    b.Property<int>("RuleVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("rule_version");
+
+                    b.Property<string>("RulesTextHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("rules_text_hash");
+
+                    b.HasKey("Id")
+                        .HasName("pk_fee_rule_acceptances");
+
+                    b.HasIndex("FeeParticipantId")
+                        .HasDatabaseName("ix_fee_rule_acceptances_fee_participant_id");
+
+                    b.HasIndex("AcademyId", "FeeParticipantId")
+                        .HasDatabaseName("ix_fee_rule_acceptances_academy_id_fee_participant_id");
+
+                    b.ToTable("fee_rule_acceptances", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeWithdrawal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("DecidedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("decided_by_user_id");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("decision");
+
+                    b.Property<decimal>("DifferenceShown")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("difference_shown");
+
+                    b.Property<Guid>("FeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_id");
+
+                    b.Property<Guid>("FeeParticipantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_participant_id");
+
+                    b.Property<bool>("HasReceivedBall")
+                        .HasColumnType("boolean")
+                        .HasColumnName("has_received_ball");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateOnly>("WithdrawnOn")
+                        .HasColumnType("date")
+                        .HasColumnName("withdrawn_on");
+
+                    b.HasKey("Id")
+                        .HasName("pk_fee_withdrawals");
+
+                    b.HasIndex("FeeId")
+                        .HasDatabaseName("ix_fee_withdrawals_fee_id");
+
+                    b.HasIndex("FeeParticipantId")
+                        .HasDatabaseName("ix_fee_withdrawals_fee_participant_id");
+
+                    b.HasIndex("AcademyId", "FeeId")
+                        .HasDatabaseName("ix_fee_withdrawals_academy_id_fee_id");
+
+                    b.ToTable("fee_withdrawals", (string)null);
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.Invitation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1132,6 +1671,86 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_invitations_academy_id_status");
 
                     b.ToTable("invitations", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.LedgerEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<Guid?>("ChargeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("charge_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<Guid?>("DeliveryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("delivery_id");
+
+                    b.Property<string>("EntryType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("entry_type");
+
+                    b.Property<Guid>("FeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_id");
+
+                    b.Property<string>("Memo")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("memo");
+
+                    b.Property<DateOnly>("OccurredOn")
+                        .HasColumnType("date")
+                        .HasColumnName("occurred_on");
+
+                    b.Property<Guid?>("PaymentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("payment_id");
+
+                    b.Property<Guid?>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.Property<decimal>("PotAmount")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("pot_amount");
+
+                    b.Property<long?>("ReversesEntryId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("reverses_entry_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_ledger_entries");
+
+                    b.HasIndex("FeeId")
+                        .HasDatabaseName("ix_ledger_entries_fee_id");
+
+                    b.HasIndex("AcademyId", "FeeId", "PlayerId")
+                        .HasDatabaseName("ix_ledger_entries_academy_id_fee_id_player_id");
+
+                    b.ToTable("ledger_entries", (string)null);
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.MembershipRole", b =>
@@ -1219,6 +1838,123 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasFilter("\"dedupe_key\" IS NOT NULL");
 
                     b.ToTable("notifications", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.Payment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<Guid?>("CorrectsPaymentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("corrects_payment_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("FeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fee_id");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("method");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<DateOnly>("PaidOn")
+                        .HasColumnType("date")
+                        .HasColumnName("paid_on");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
+
+                    b.Property<Guid?>("ReceiptFileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("receipt_file_id");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("reference");
+
+                    b.Property<Guid>("RegisteredByMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("registered_by_membership_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_payments");
+
+                    b.HasIndex("FeeId")
+                        .HasDatabaseName("ix_payments_fee_id");
+
+                    b.HasIndex("PlayerId")
+                        .HasDatabaseName("ix_payments_player_id");
+
+                    b.HasIndex("AcademyId", "FeeId", "PlayerId")
+                        .HasDatabaseName("ix_payments_academy_id_fee_id_player_id");
+
+                    b.ToTable("payments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_payments_amount_positive", "amount > 0");
+                        });
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.PaymentReversal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("payment_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset>("ReversedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reversed_at");
+
+                    b.Property<Guid>("ReversedByMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reversed_by_membership_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_payment_reversals");
+
+                    b.HasIndex("AcademyId")
+                        .HasDatabaseName("ix_payment_reversals_academy_id");
+
+                    b.HasIndex("PaymentId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_payment_reversals_payment_id");
+
+                    b.ToTable("payment_reversals", (string)null);
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.PhysicalTestDefinition", b =>
@@ -2459,6 +3195,123 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_event_occurrences_teams_team_id");
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.Fee", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Team", null)
+                        .WithMany()
+                        .HasForeignKey("TeamId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_fees_teams_team_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeCharge", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Fee", null)
+                        .WithMany()
+                        .HasForeignKey("FeeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_charges_fees_fee_id");
+
+                    b.HasOne("VoleyApp.Domain.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_charges_players_player_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeDelivery", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Fee", null)
+                        .WithMany()
+                        .HasForeignKey("FeeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_deliveries_fees_fee_id");
+
+                    b.HasOne("VoleyApp.Domain.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_deliveries_players_player_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeEvent", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Fee", null)
+                        .WithMany()
+                        .HasForeignKey("FeeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_events_fees_fee_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeLotteryDraw", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Fee", null)
+                        .WithMany()
+                        .HasForeignKey("FeeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_lottery_draws_fees_fee_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeParticipant", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Fee", null)
+                        .WithMany()
+                        .HasForeignKey("FeeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_participants_fees_fee_id");
+
+                    b.HasOne("VoleyApp.Domain.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_participants_players_player_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeRuleAcceptance", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.FeeParticipant", null)
+                        .WithMany()
+                        .HasForeignKey("FeeParticipantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_rule_acceptances_fee_participants_fee_participant_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.FeeWithdrawal", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Fee", null)
+                        .WithMany()
+                        .HasForeignKey("FeeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_withdrawals_fees_fee_id");
+
+                    b.HasOne("VoleyApp.Domain.FeeParticipant", null)
+                        .WithMany()
+                        .HasForeignKey("FeeParticipantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_fee_withdrawals_fee_participants_fee_participant_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.LedgerEntry", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Fee", null)
+                        .WithMany()
+                        .HasForeignKey("FeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_ledger_entries_fees_fee_id");
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.MembershipRole", b =>
                 {
                     b.HasOne("VoleyApp.Domain.AcademyMembership", null)
@@ -2467,6 +3320,33 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_membership_roles_academy_memberships_membership_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.Payment", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Fee", null)
+                        .WithMany()
+                        .HasForeignKey("FeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_payments_fees_fee_id");
+
+                    b.HasOne("VoleyApp.Domain.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_payments_players_player_id");
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.PaymentReversal", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Payment", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_payment_reversals_payments_payment_id");
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.PhysicalTestResult", b =>
