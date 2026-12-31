@@ -1,0 +1,7 @@
+# syntax=docker/dockerfile:1
+# Imagen del Worker de VoleyApp: reutiliza la imagen de la API (misma solución .NET)
+# y solo cambia el punto de entrada. Se publica como ghcr.io/<owner>/voleyapp-worker.
+ARG BASE_IMAGE=ghcr.io/hiulett/voleyapp:latest
+FROM ${BASE_IMAGE}
+
+ENTRYPOINT ["dotnet", "/app/worker/VoleyApp.Worker.dll"]

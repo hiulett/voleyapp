@@ -90,6 +90,8 @@ if ($r.Code -ne 0) { Write-Output "UPLOAD_FAILED (scp exit $($r.Code)): $($r.Tex
 
 # 4) Aplicar bootstrap (los secretos van por stdin, no en la línea de comandos remota)
 $remote = @"
+set -e
+ls -la /tmp/voley-db
 sed -i 's/\r`$//' /tmp/voley-db/apply_bootstrap.sh /tmp/voley-db/001_bootstrap.sql
 chmod +x /tmp/voley-db/apply_bootstrap.sh
 export APP_RW_PASSWORD='$appPw'
@@ -101,8 +103,10 @@ $res  = Invoke-Native "ssh" ($sshBase + @($target, "bash -s")) -StdIn $remote
 $text = $res.Text
 Set-Content -Path $logPath -Value $text -Encoding UTF8
 
-# 5) Limpiar temporales remotos
-$null = Invoke-Native "ssh" ($sshBase + @($target, "rm -rf /tmp/voley-db"))
+# 5) Limpiar temporales remotos (solo si salió bien; si falla se dejan para diagnóstico)
+if ($res.Code -eq 0 -and $text -match "RLS_OK") {
+  $null = Invoke-Native "ssh" ($sshBase + @($target, "rm -rf /tmp/voley-db"))
+}
 
 if ($res.Code -ne 0 -or $text -notmatch "RLS_OK") {
   Write-Output "BOOTSTRAP_FAILED (exit $($res.Code)). Ver $logPath"

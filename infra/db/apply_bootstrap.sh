@@ -29,8 +29,13 @@ run_docker() {
   fi
 }
 
-CTR="$(run_docker ps --filter 'name=postgres-voley' --format '{{.Names}}' | head -n1)"
-[ -n "$CTR" ] || { echo "No se encontró el contenedor postgres-voley en ejecución" >&2; exit 1; }
+# Coolify nombra el contenedor de la base con el UUID del recurso (no con el nombre "postgres-voley").
+# Se puede sobreescribir con VOLEY_DB_CONTAINER si la base se recrea con otro UUID.
+CTR="${VOLEY_DB_CONTAINER:-xuss2o2v2u1u4bdt4av0azt3}"
+if ! run_docker inspect -f '{{.State.Running}}' "$CTR" 2>/dev/null | grep -q true; then
+  echo "El contenedor de la base ($CTR) no está en ejecución" >&2
+  exit 1
+fi
 echo "container=$CTR"
 
 run_docker cp "$SQL_FILE" "$CTR:/tmp/001_bootstrap.sql"
