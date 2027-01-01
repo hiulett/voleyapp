@@ -701,4 +701,161 @@ class ApiClient {
     );
     return resp.data ?? const [];
   }
+
+  /// Ficha de progreso de una página (PDF) para compartir con el acudiente.
+  Future<List<int>> progressCardPdf(String playerId) async {
+    final resp = await _run(
+      () => _dio.get<List<int>>(
+        '/api/v1/players/$playerId/progress-card',
+        options: _options().copyWith(responseType: ResponseType.bytes),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  // ------------------------------------------------------------------ planificador de entrenamientos
+
+  Future<List<dynamic>> drills() async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>('/api/v1/drills', options: _options()),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<Map<String, dynamic>> createDrill(Map<String, dynamic> body) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/drills',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> updateDrill(
+    String id,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.patch<Map<String, dynamic>>(
+        '/api/v1/drills/$id',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<void> deleteDrill(String id) async {
+    await _run(
+      () => _dio.delete<dynamic>('/api/v1/drills/$id', options: _options()),
+    );
+  }
+
+  Future<Map<String, dynamic>> sessionPlan(String sessionId) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/sessions/$sessionId/plan',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> saveSessionPlan(
+    String sessionId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    final resp = await _run(
+      () => _dio.put<Map<String, dynamic>>(
+        '/api/v1/sessions/$sessionId/plan',
+        data: {'items': items},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  // ------------------------------------------------------------------ inventario del equipo
+
+  Future<Map<String, dynamic>> teamInventory(String teamId) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/teams/$teamId/inventory',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> createInventoryItem(
+    String teamId,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/teams/$teamId/inventory',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<void> deleteInventoryItem(String id) async {
+    await _run(
+      () => _dio.delete<dynamic>('/api/v1/inventory/$id', options: _options()),
+    );
+  }
+
+  Future<Map<String, dynamic>> createInventoryMovement(
+    String itemId,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/inventory/$itemId/movements',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  // ------------------------------------------------------------------ ranking y avisos en tiempo real
+
+  Future<Map<String, dynamic>> teamRanking(
+    String teamId, {
+    int days = 90,
+  }) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/teams/$teamId/ranking',
+        queryParameters: {'days': days},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  /// Long-poll de avisos: espera hasta [timeoutSeconds] a que aparezca un aviso nuevo.
+  Future<Map<String, dynamic>> waitNotifications({
+    DateTime? after,
+    int timeoutSeconds = 20,
+  }) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/notifications/wait',
+        queryParameters: {
+          if (after != null) 'after': after.toUtc().toIso8601String(),
+          'timeoutSeconds': timeoutSeconds,
+        },
+        options: _options().copyWith(
+          receiveTimeout: Duration(seconds: timeoutSeconds + 15),
+        ),
+      ),
+    );
+    return resp.data!;
+  }
 }

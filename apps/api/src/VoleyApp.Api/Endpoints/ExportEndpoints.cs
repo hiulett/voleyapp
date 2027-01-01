@@ -1,4 +1,4 @@
-using System.Security.Claims;
+﻿using System.Security.Claims;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using VoleyApp.Api.Http;
@@ -24,6 +24,102 @@ public static class ExportEndpoints
     {
         app.MapGet("/api/v1/fees/{id:guid}/export", ExportFee).WithTags("Reports").RequireAuthorization();
         app.MapGet("/api/v1/players/{playerId:guid}/stats/export", ExportPlayerStats).WithTags("Reports").RequireAuthorization();
+        app.MapGet("/api/v1/players/{playerId:guid}/progress-card", ProgressCard).WithTags("Reports").RequireAuthorization();
+    }
+
+    /// <summary>Ficha de progreso de una página (PDF) para compartir con el acudiente: indicadores, asistencia e insignias.</summary>
+    private static async Task<IResult> ProgressCard(
+        Guid playerId,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var player = await db.Players.AsNoTracking().FirstOrDefaultAsync(p => p.Id == playerId, ct)
+            ?? throw new ApiException(404, "Jugadora no encontrada.");
+        if (!await ac.StaffCoversPlayerAsync(playerId, ct))
+        {
+            throw new ApiException(403, "Solo el personal autorizado de la jugadora puede generar su ficha.");
+        }
+
+        var now = clock.UtcNow;
+        var fromDate = now.AddDays(-120);
+        var academyName = await db.Academies.AsNoTracking().Where(a => a.Id == ac.AcademyId).Select(a => a.Name).FirstOrDefaultAsync(ct) ?? "Academia";
+        var teamName = await (
+            from tp in db.TeamPlayers.AsNoTracking()
+            join t in db.Teams.AsNoTracking() on tp.TeamId equals t.Id
+            where tp.PlayerId == playerId && tp.LeftOn == null
+            select t.Name).FirstOrDefaultAsync(ct);
+
+        var actionRows = await (
+            from a in db.ActionEntries.AsNoTracking()
+            join s in db.Sessions.AsNoTracking() on a.SessionId equals s.Id
+            where a.PlayerId == playerId && a.VoidedAt == null && s.StartedAt >= fromDate
+            select new { a.Fundamental, a.Rating, s.SessionType }).ToListAsync(ct);
+        var practice = actionRows.Where(r => r.SessionType != SessionType.Match).Select(r => (r.Fundamental, r.Rating)).ToList();
+        var match = actionRows.Where(r => r.SessionType == SessionType.Match).Select(r => (r.Fundamental, r.Rating)).ToList();
+        var totalInd = StatsCalculator.Compute(ActionAggregate.FromActions(practice.Concat(match)));
+        var practiceInd = StatsCalculator.Compute(ActionAggregate.FromActions(practice));
+        var matchInd = StatsCalculator.Compute(ActionAggregate.FromActions(match));
+
+        var calledIds = await (
+            from sp in db.SessionPlayers.AsNoTracking()
+            join s in db.Sessions.AsNoTracking() on sp.SessionId equals s.Id
+            where sp.PlayerId == playerId && sp.CalledUp && s.StartedAt >= fromDate
+            select s.Id).ToListAsync(ct);
+        var statuses = await db.Attendance.AsNoTracking()
+            .Where(a => a.PlayerId == playerId && calledIds.Contains(a.SessionId))
+            .Select(a => a.Status).ToListAsync(ct);
+        var present = statuses.Count(s => s == AttendanceStatus.Present);
+        var late = statuses.Count(s => s == AttendanceStatus.Late);
+        var absent = statuses.Count(s => s == AttendanceStatus.Absent);
+        var excused = statuses.Count(s => s == AttendanceStatus.Excused);
+        var attendancePct = StatsCalculator.AttendancePercent(present, late, excused, calledIds.Count);
+        var badgeCount = await db.PlayerBadges.AsNoTracking().CountAsync(b => b.PlayerId == playerId, ct);
+
+        static string Fmt(IndicatorValue v, string format) => v.Value is null
+            ? "Sin datos"
+            : $"{v.Value.Value.ToString(format, System.Globalization.CultureInfo.InvariantCulture)} | n={v.Attempts}";
+
+        var lines = new List<string>
+        {
+            $"Academia: {academyName}",
+            $"Equipo: {teamName ?? "(sin equipo)"}",
+            $"Jugadora: {player.FullName}{(player.JerseyNumber != null ? $" (#{player.JerseyNumber})" : string.Empty)}",
+            $"Generado: {now:yyyy-MM-dd HH:mm} UTC | Periodo: ultimos 120 dias",
+            string.Empty,
+            "INDICADORES DE JUEGO (practicas + partidos)",
+            $"  Calidad de saque: {Fmt(totalInd.ServeQuality, "0.00")}",
+            $"  Puntos directos de saque: {Fmt(totalInd.ServeAcesPct, "0.0")}%",
+            $"  Error de saque: {Fmt(totalInd.ServeErrorPct, "0.0")}%",
+            $"  Promedio de recepcion: {Fmt(totalInd.ReceptionAverage, "0.00")}",
+            $"  Recepcion perfecta: {Fmt(totalInd.ReceptionPerfectPct, "0.0")}%",
+            $"  Eficiencia de ataque: {Fmt(totalInd.AttackEfficiency, "0.000")}",
+            $"  Efectividad de defensa: {Fmt(totalInd.DefenseEffectiveness, "0.0")}%",
+            string.Empty,
+            "SOLO PRACTICAS",
+            $"  Calidad de saque: {Fmt(practiceInd.ServeQuality, "0.00")}",
+            $"  Promedio de recepcion: {Fmt(practiceInd.ReceptionAverage, "0.00")}",
+            $"  Eficiencia de ataque: {Fmt(practiceInd.AttackEfficiency, "0.000")}",
+            $"  Efectividad de defensa: {Fmt(practiceInd.DefenseEffectiveness, "0.0")}%",
+            string.Empty,
+            "SOLO PARTIDOS",
+            $"  Calidad de saque: {Fmt(matchInd.ServeQuality, "0.00")}",
+            $"  Promedio de recepcion: {Fmt(matchInd.ReceptionAverage, "0.00")}",
+            $"  Eficiencia de ataque: {Fmt(matchInd.AttackEfficiency, "0.000")}",
+            $"  Efectividad de defensa: {Fmt(matchInd.DefenseEffectiveness, "0.0")}%",
+            string.Empty,
+            "ASISTENCIA (ultimos 120 dias)",
+            $"  Asistencia: {(attendancePct is null ? "Sin datos" : $"{attendancePct.Value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}%")} | convocatorias: {calledIds.Count}",
+            $"  Presentes: {present} | Tardanzas: {late} | Ausencias: {absent} | Con excusa: {excused}",
+            string.Empty,
+            $"INSIGNIAS OBTENIDAS: {badgeCount}",
+            string.Empty,
+            "El porcentaje de asistencia = (presentes + tardanzas) / convocatorias sin excusa.",
+            "Documento generado desde VoleyApp; uso interno de la academia y la familia."
+        };
+
+        var pdf = SimplePdfWriter.Build($"Ficha de progreso - {player.FullName}", lines);
+        return Results.File(pdf, "application/pdf", $"ficha-{Slug(player.FullName)}.pdf");
     }
 
     private static async Task<IResult> ExportFee(

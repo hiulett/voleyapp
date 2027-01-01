@@ -160,6 +160,8 @@ app.MapPlayerOfWeekEndpoints();
 app.MapNotificationEndpoints();
 app.MapFeeEndpoints();
 app.MapExportEndpoints();
+app.MapPlanningEndpoints();
+app.MapInventoryEndpoints();
 
 app.Run();
 

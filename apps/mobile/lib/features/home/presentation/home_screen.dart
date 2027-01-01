@@ -6,14 +6,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/theme.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/models.dart';
+import '../../../core/models/progress_models.dart';
 import '../../../core/sync/sync_controller.dart';
 import '../../../core/utils/format.dart';
 import '../../court/presentation/add_player_sheet.dart';
 import '../../court/presentation/attendance_hub_screen.dart';
 import '../../court/presentation/attendance_screen.dart';
+import '../../court/presentation/inventory_screen.dart';
 import '../../court/presentation/new_session_sheet.dart';
 import '../../court/presentation/session_screen.dart';
 import '../../court/presentation/summary_screen.dart';
+import '../../notifications/notification_pusher.dart';
 import '../../notifications/notifications_controller.dart';
 import '../../notifications/presentation/notifications_screen.dart';
 import '../../fees/presentation/fees_hub_screen.dart';
@@ -30,6 +33,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _tab = 0;
+  Timer? _bannerTimer;
 
   @override
   void initState() {
@@ -41,6 +45,78 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ref.read(notificationsControllerProvider.notifier).refresh();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _bannerTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Aviso emergente cuando llega una notificación nueva por el long-poll (al instante).
+  void _showNotificationBanner(NotificationItem item) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    void close() {
+      _bannerTimer?.cancel();
+      messenger.hideCurrentMaterialBanner();
+      if (mounted) ref.read(notificationPusherProvider.notifier).dismiss();
+    }
+
+    messenger
+      ..hideCurrentMaterialBanner()
+      ..showMaterialBanner(
+        MaterialBanner(
+          backgroundColor: AppColors.ink,
+          leading: const Icon(
+            Icons.notifications_active_outlined,
+            color: AppColors.primaryTint,
+          ),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                item.title,
+                style: const TextStyle(
+                  color: AppColors.canvas,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+              if (item.body.isNotEmpty)
+                Text(
+                  item.body,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: AppColors.canvas, fontSize: 13),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.primaryTint,
+              ),
+              onPressed: () {
+                close();
+                if (mounted) setState(() => _tab = 4);
+              },
+              child: const Text(
+                'Ver avisos',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: AppColors.canvas),
+              onPressed: close,
+              child: const Text('Cerrar'),
+            ),
+          ],
+        ),
+      );
+    _bannerTimer?.cancel();
+    _bannerTimer = Timer(const Duration(seconds: 9), close);
   }
 
   Future<void> _syncNow() async {
@@ -61,6 +137,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final sync = ref.watch(syncControllerProvider);
     // La opción manual de sincronizar solo se muestra si no hay internet o falló la última sync.
     final offline = ref.watch(offlineProvider);
+    // Long-poll de avisos: se inicia con la sesión abierta y se detiene al cerrar sesión.
+    ref.watch(notificationPusherProvider);
+    ref.listen<NotificationItem?>(notificationPusherProvider, (previous, next) {
+      if (next != null) _showNotificationBanner(next);
+    });
     final unread = ref.watch(notificationsControllerProvider).unreadCount;
     final badgeLabel = unread > 99 ? '99+' : '$unread';
 
@@ -269,6 +350,12 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
       ..showSnackBar(
         SnackBar(content: Text('Jugadora agregada a ${team.name}.')),
       );
+  }
+
+  Future<void> _openInventory(TeamRow team) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => InventoryScreen(team: team)),
+    );
   }
 
   Future<void> _openAttendance(String sessionId) async {
@@ -513,13 +600,48 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                               label: const Text('Nueva sesión'),
                             ),
                             const SizedBox(height: 8),
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size.fromHeight(52),
-                              ),
-                              onPressed: () => _addPlayer(team),
-                              icon: const Icon(Icons.person_add_alt_1),
-                              label: const Text('Agregar jugadora'),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size.fromHeight(52),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    onPressed: () => _addPlayer(team),
+                                    icon: const Icon(
+                                      Icons.person_add_alt_1,
+                                      size: 20,
+                                    ),
+                                    label: const FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text('Agregar jugadora'),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size.fromHeight(52),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    onPressed: () => _openInventory(team),
+                                    icon: const Icon(
+                                      Icons.inventory_2_outlined,
+                                      size: 20,
+                                    ),
+                                    label: const FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text('Inventario'),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),

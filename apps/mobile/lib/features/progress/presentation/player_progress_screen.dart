@@ -1,6 +1,10 @@
-﻿import 'package:fl_chart/fl_chart.dart';
+﻿import 'dart:io';
+
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/api/api_client.dart';
@@ -61,6 +65,7 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
   String _sessionType = 'practice';
   String _indicator = 'serveQuality';
   bool _evaluating = false;
+  bool _sharing = false;
 
   @override
   void initState() {
@@ -142,6 +147,44 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
       );
     } catch (e) {
       _showMessage(ApiClient.messageOf(e));
+    }
+  }
+
+  /// Descarga la ficha de progreso (PDF) y abre el menú de compartir (WhatsApp, correo, etc.).
+  Future<void> _shareCard() async {
+    if (_sharing) return;
+    setState(() => _sharing = true);
+    try {
+      final bytes = await ref
+          .read(apiClientProvider)
+          .progressCardPdf(widget.playerId);
+      if (bytes.isEmpty) {
+        _showMessage('La ficha llegó vacía.');
+        return;
+      }
+
+      final dir = await getTemporaryDirectory();
+      final slug = widget.playerName
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+          .replaceAll(RegExp(r'^-+|-+$'), '');
+      final file = File(
+        '${dir.path}/ficha-${slug.isEmpty ? 'jugadora' : slug}.pdf',
+      );
+      await file.writeAsBytes(bytes, flush: true);
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'application/pdf')],
+          subject: 'Ficha de progreso · ${widget.playerName}',
+          text:
+              'Ficha de progreso de ${widget.playerName} (VoleyApp): indicadores, asistencia e insignias.',
+        ),
+      );
+    } catch (e) {
+      _showMessage(ApiClient.messageOf(e));
+    } finally {
+      if (mounted) setState(() => _sharing = false);
     }
   }
 
@@ -516,6 +559,49 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
                 const SizedBox(height: 12),
                 _badgesCard(data),
                 if (_canManage) ...[
+                  const SizedBox(height: 12),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Ficha de progreso para el acudiente',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'PDF de una página con los indicadores, la asistencia (presentes, tardanzas y ausencias) y las insignias. Compártelo por WhatsApp o correo.',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size.fromHeight(52),
+                            ),
+                            onPressed: _sharing ? null : _shareCard,
+                            icon: _sharing
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 3,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.share_outlined),
+                            label: Text(
+                              _sharing
+                                  ? 'Preparando ficha…'
+                                  : 'Compartir ficha (PDF)',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   Card(
                     child: Padding(

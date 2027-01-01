@@ -59,6 +59,12 @@ public sealed class VoleyDbContext(DbContextOptions<VoleyDbContext> options) : D
     public DbSet<FeeWithdrawal> FeeWithdrawals => Set<FeeWithdrawal>();
     public DbSet<FeeEvent> FeeEvents => Set<FeeEvent>();
 
+    // Fase 5: planificador de entrenamientos e inventario
+    public DbSet<Drill> Drills => Set<Drill>();
+    public DbSet<SessionPlanItem> SessionPlanItems => Set<SessionPlanItem>();
+    public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
+    public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(VoleyDbContext).Assembly);

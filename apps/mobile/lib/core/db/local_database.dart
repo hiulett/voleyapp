@@ -590,6 +590,38 @@ class LocalDatabase {
     );
   }
 
+  /// Asistencia: reemplaza cualquier mutación pendiente de esa fila (p. ej. la llegada marcada en el
+  /// kiosco que el entrenador confirma antes de que se sincronice) para no encolar dos versiones.
+  Future<String> enqueueAttendanceUpsert({
+    required String entityId,
+    required String sessionId,
+    required String playerId,
+    required String status,
+    String? note,
+    String source = 'Staff',
+    int? baseVersion,
+  }) async {
+    await _db.delete(
+      'outbox',
+      where:
+          "entity = 'attendance' AND entity_id = ? AND op = 'upsert' AND status = 'pending'",
+      whereArgs: [entityId],
+    );
+    return enqueueMutation(
+      entity: 'attendance',
+      entityId: entityId,
+      op: 'upsert',
+      payload: {
+        'sessionId': sessionId,
+        'playerId': playerId,
+        'status': status,
+        'note': note,
+        'source': source,
+      },
+      baseVersion: baseVersion,
+    );
+  }
+
   /// El esfuerzo se identifica por (sesión, jugadora): se reemplaza la mutación pendiente de esa jugadora.
   Future<String> enqueueEffortUpsert({
     required String sessionId,

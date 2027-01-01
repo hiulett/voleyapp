@@ -110,4 +110,31 @@ public sealed class NotificationService(VoleyDbContext db, IDateTimeProvider clo
             await NotifyUserAsync(academyId, userId, type, title, body, dataJson, dedupeKey, cancellationToken);
         }
     }
+
+    public async Task NotifyTeamStaffAsync(
+        Guid academyId,
+        Guid teamId,
+        string type,
+        string title,
+        string body,
+        string? dataJson = null,
+        string? dedupeKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        var staffMembershipIds = await db.TeamStaff
+            .Where(s => s.TeamId == teamId && s.RemovedAt == null)
+            .Select(s => s.MembershipId)
+            .ToListAsync(cancellationToken);
+
+        var userIds = await db.Memberships
+            .Where(m => staffMembershipIds.Contains(m.Id) && m.Status == MembershipStatus.Active)
+            .Select(m => m.UserId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        foreach (var userId in userIds)
+        {
+            await NotifyUserAsync(academyId, userId, type, title, body, dataJson, dedupeKey, cancellationToken);
+        }
+    }
 }

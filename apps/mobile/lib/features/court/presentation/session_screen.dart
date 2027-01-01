@@ -8,10 +8,12 @@ import 'package:uuid/uuid.dart';
 import '../../../app/theme.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/models.dart';
+import '../../../core/models/planning_models.dart';
 import '../../../core/stats/stats_calculator.dart';
 import '../../../core/sync/connectivity.dart';
 import '../../../core/sync/sync_controller.dart';
 import 'attendance_screen.dart';
+import 'session_plan_screen.dart';
 import 'summary_screen.dart';
 
 const _uuid = Uuid();
@@ -80,6 +82,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
   ({FundamentalOption fundamental, OutcomeOption outcome})? _pending;
   bool _loading = true;
   bool _reopening = false;
+  String? _planSummary;
   Timer? _poll;
 
   @override
@@ -87,6 +90,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _reload();
+    unawaited(_loadPlanSummary());
     // Auto-pull: mientras la sesión está abierta, trae lo que anotaron otras personas cada 5 s.
     _poll = Timer.periodic(const Duration(seconds: 5), (_) => _autoPull());
   }
@@ -226,6 +230,36 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
       ),
     );
     await _reload();
+  }
+
+  /// Resumen del plan de entrenamiento (se muestra en el botón si el servidor responde).
+  Future<void> _loadPlanSummary() async {
+    try {
+      final raw = await ref
+          .read(apiClientProvider)
+          .sessionPlan(widget.sessionId);
+      final plan = SessionPlanData.fromJson(raw);
+      if (!mounted) return;
+      setState(() {
+        _planSummary = plan.items.isEmpty
+            ? null
+            : '${plan.items.length} ejercicios · ${plan.totalMinutes} min';
+      });
+    } catch (_) {
+      // Sin conexión o sin plan: el botón sigue disponible para abrir el planificador.
+    }
+  }
+
+  Future<void> _openPlan() async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => SessionPlanScreen(
+          sessionId: widget.sessionId,
+          teamName: _session?.teamName ?? '',
+        ),
+      ),
+    );
+    await _loadPlanSummary();
   }
 
   Future<void> _recordAction(
@@ -712,6 +746,19 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
                 const SizedBox(height: 12),
                 _statsTile(),
                 const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(56),
+                  ),
+                  onPressed: _openPlan,
+                  icon: const Icon(Icons.checklist),
+                  label: Text(
+                    _planSummary == null
+                        ? 'Plan de entrenamiento'
+                        : 'Plan de entrenamiento · $_planSummary',
+                  ),
+                ),
+                const SizedBox(height: 8),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size.fromHeight(56),

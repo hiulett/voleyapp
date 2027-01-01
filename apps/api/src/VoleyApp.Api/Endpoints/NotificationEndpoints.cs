@@ -15,8 +15,45 @@ public static class NotificationEndpoints
     {
         var group = app.MapGroup("/api/v1/notifications").WithTags("Notifications").RequireAuthorization();
         group.MapGet("", List);
+        group.MapGet("/wait", Wait);
         group.MapPost("/{id:guid}/read", MarkRead);
         group.MapPost("/read-all", MarkAllRead);
+    }
+
+    /// <summary>
+    /// Long-poll de avisos: mantiene la petición hasta que aparezca un aviso nuevo para el usuario
+    /// (o hasta 25 s). La app lo usa para mostrar los avisos al instante sin depender de FCM.
+    /// Sin «after» responde de inmediato con la hora del servidor para iniciar el ciclo.
+    /// </summary>
+    private static async Task<IResult> Wait(
+        DateTimeOffset? after,
+        int? timeoutSeconds,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        if (after is null)
+        {
+            return Results.Ok(new { items = Array.Empty<NotificationDto>(), serverTime = clock.UtcNow });
+        }
+
+        var timeout = Math.Clamp(timeoutSeconds ?? 20, 1, 25);
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(timeout);
+        while (true)
+        {
+            var items = await db.Notifications.AsNoTracking()
+                .Where(n => n.UserId == ac.UserId && n.CreatedAt > after.Value)
+                .OrderBy(n => n.CreatedAt)
+                .Take(20)
+                .Select(n => new NotificationDto(n.Id, n.Type, n.Title, n.Body, n.DataJson, n.CreatedAt, n.ReadAt))
+                .ToListAsync(ct);
+            if (items.Count > 0 || DateTimeOffset.UtcNow >= deadline)
+            {
+                return Results.Ok(new { items, serverTime = clock.UtcNow });
+            }
+
+            await Task.Delay(1000, ct);
+        }
     }
 
     private static async Task<IResult> List(

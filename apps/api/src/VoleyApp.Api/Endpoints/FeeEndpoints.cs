@@ -663,7 +663,7 @@ public static class FeeEndpoints
         Guid participantId,
         AcceptFeeRulesRequest req,
         ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
-        FeeService feeService, IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+        FeeService feeService, INotificationService notifications, IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
     {
         await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
         var fee = await LoadFeeAsync(db, id, ct);
@@ -703,6 +703,17 @@ public static class FeeEndpoints
             after: new { participant.PlayerId, req.RuleVersion, chargesCreated = created }, ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
+        // Aviso al instante al personal del equipo de la cuota: el acudiente aceptó las reglas.
+        if (fee.TeamId is not null)
+        {
+            var playerName = await db.Players.AsNoTracking().Where(p => p.Id == participant.PlayerId).Select(p => p.FullName).FirstOrDefaultAsync(ct) ?? "Una jugadora";
+            await notifications.NotifyTeamStaffAsync(
+                ac.AcademyId, fee.TeamId.Value, "fee_rules_accepted", "Reglas de cuota aceptadas",
+                $"{playerName} aceptó las reglas de «{fee.Name}» (cargos generados: {created}).",
+                JsonSerializer.Serialize(new { feeId = fee.Id, participantId = participant.Id, playerId = participant.PlayerId }, JsonOpts),
+                dedupeKey: $"fee-accepted:{participant.Id}:{fee.RuleVersion}", cancellationToken: ct);
+        }
 
         return Results.Ok(new { participantId = participant.Id, status = participant.Status.ToString(), chargesCreated = created, fee.RuleVersion });
     }

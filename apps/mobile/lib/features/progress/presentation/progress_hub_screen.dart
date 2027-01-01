@@ -7,6 +7,7 @@ import '../../../core/models/models.dart';
 import '../../../core/sync/sync_controller.dart';
 import 'player_progress_screen.dart';
 import 'potw_screen.dart';
+import 'team_ranking_screen.dart';
 
 /// Pestaña «Progreso»: elige equipo y jugadora para ver gráficas, metas e insignias; acceso a jugadora de la semana.
 class ProgressHubScreen extends ConsumerStatefulWidget {
@@ -138,6 +139,37 @@ class _ProgressHubScreenState extends ConsumerState<ProgressHubScreen> {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => PotwScreen(
+                              teamId: _teamId!,
+                              teamName: _nameOfTeam(_teamId),
+                            ),
+                          ),
+                        );
+                      },
+              ),
+            ),
+            const SizedBox(height: 10),
+            Card(
+              child: ListTile(
+                minTileHeight: 68,
+                leading: const Icon(
+                  Icons.leaderboard_outlined,
+                  color: AppColors.primary,
+                  size: 32,
+                ),
+                title: const Text(
+                  'Ranking y percentiles del equipo',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+                subtitle: const Text(
+                  'Mejores por fundamento, puesto entre compañeras y avance vs. el mes anterior',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _teamId == null
+                    ? null
+                    : () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => TeamRankingScreen(
                               teamId: _teamId!,
                               teamName: _nameOfTeam(_teamId),
                             ),

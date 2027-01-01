@@ -34,4 +34,15 @@ public interface INotificationService
         string? dataJson = null,
         string? dedupeKey = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Notifica al personal asignado al equipo (entrenador, asistente) que usa la app de cancha.</summary>
+    Task NotifyTeamStaffAsync(
+        Guid academyId,
+        Guid teamId,
+        string type,
+        string title,
+        string body,
+        string? dataJson = null,
+        string? dedupeKey = null,
+        CancellationToken cancellationToken = default);
 }

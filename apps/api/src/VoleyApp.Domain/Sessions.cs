@@ -24,7 +24,10 @@ public enum AttendanceStatus
 public enum AttendanceSource
 {
     Staff,
-    GuardianNotice
+    GuardianNotice,
+
+    /// <summary>La jugadora marcó su llegada en el modo kiosco; el entrenador solo confirma.</summary>
+    Kiosk
 }
 
 public enum Fundamental

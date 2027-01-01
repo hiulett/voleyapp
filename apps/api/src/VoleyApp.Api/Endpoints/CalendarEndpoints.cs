@@ -300,7 +300,7 @@ public static class CalendarEndpoints
         Guid id,
         CreateAbsenceNoticeRequest req,
         ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
-        IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+        INotificationService notifications, IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
     {
         await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
         var occurrence = await db.EventOccurrences.FirstOrDefaultAsync(o => o.Id == id, ct)
@@ -329,6 +329,19 @@ public static class CalendarEndpoints
             ac.AcademyId, ac.UserId, ac.MembershipId, "absence_notice.created", "absence_notice", notice.Id.ToString(),
             after: new { notice.OccurrenceId, notice.PlayerId }, ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         await db.SaveChangesAsync(ct);
+
+        // Aviso al instante al personal del equipo cuando la ausencia la registra el acudiente (no el propio personal).
+        if (!isStaff)
+        {
+            var playerName = await db.Players.AsNoTracking().Where(p => p.Id == req.PlayerId).Select(p => p.FullName).FirstOrDefaultAsync(ct) ?? "Una jugadora";
+            var reason = string.IsNullOrWhiteSpace(notice.Reason) ? "sin motivo indicado" : notice.Reason;
+            await notifications.NotifyTeamStaffAsync(
+                ac.AcademyId, occurrence.TeamId, "absence_notice", "Ausencia avisada",
+                $"{playerName}: no asistirá ({reason}).",
+                System.Text.Json.JsonSerializer.Serialize(new { occurrenceId = occurrence.Id, playerId = req.PlayerId }),
+                dedupeKey: $"absence:{notice.Id}", cancellationToken: ct);
+        }
+
         return Results.Created($"/api/v1/occurrences/{id}/absence-notices/{notice.Id}", new AbsenceNoticeDto(notice.Id, notice.OccurrenceId, notice.PlayerId, notice.Reason, notice.CreatedByUserId, notice.CreatedAt));
     }
 

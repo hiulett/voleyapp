@@ -10,6 +10,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/models.dart';
 import '../../../core/stats/stats_calculator.dart';
 import '../../../core/sync/sync_controller.dart';
+import 'kiosk_screen.dart';
 import 'session_screen.dart';
 import 'summary_screen.dart';
 
@@ -85,7 +86,11 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     unawaited(ref.read(syncControllerProvider.notifier).refreshAll());
   }
 
-  Future<void> _saveOnly(PlayerRow player, String status) async {
+  Future<void> _saveOnly(
+    PlayerRow player,
+    String status, {
+    String source = 'Staff',
+  }) async {
     final db = ref.read(localDbProvider);
     final existing = _attendance[player.id];
     final optimistic = AttendanceRow(
@@ -93,50 +98,29 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       playerId: player.id,
       status: status,
       note: existing?.note,
-      source: existing?.source ?? 'Staff',
+      source: source,
       version: existing?.version ?? 0,
     );
-    if (existing == null) {
-      await db.upsertAttendance({
-        'id': optimistic.id,
-        'sessionId': widget.sessionId,
-        'playerId': player.id,
-        'status': status,
-        'source': 'Staff',
-        'version': 0,
-      });
-      await db.enqueueMutation(
-        entity: 'attendance',
-        entityId: optimistic.id,
-        op: 'upsert',
-        payload: {
-          'sessionId': widget.sessionId,
-          'playerId': player.id,
-          'status': status,
-        },
-      );
-    } else {
-      await db.upsertAttendance({
-        'id': existing.id,
-        'sessionId': widget.sessionId,
-        'playerId': player.id,
-        'status': status,
-        'note': existing.note,
-        'source': existing.source,
-        'version': existing.version,
-      });
-      await db.enqueueUpsert(
-        entity: 'attendance',
-        entityId: existing.id,
-        payload: {
-          'sessionId': widget.sessionId,
-          'playerId': player.id,
-          'status': status,
-          'note': existing.note,
-        },
-        baseVersion: existing.version > 0 ? existing.version : null,
-      );
-    }
+    await db.upsertAttendance({
+      'id': optimistic.id,
+      'sessionId': widget.sessionId,
+      'playerId': player.id,
+      'status': status,
+      'note': existing?.note,
+      'source': source,
+      'version': existing?.version ?? 0,
+    });
+    await db.enqueueAttendanceUpsert(
+      entityId: optimistic.id,
+      sessionId: widget.sessionId,
+      playerId: player.id,
+      status: status,
+      note: existing?.note,
+      source: source,
+      baseVersion: (existing != null && existing.version > 0)
+          ? existing.version
+          : null,
+    );
 
     // Respuesta inmediata en pantalla; el envío al servidor ocurre en segundo plano.
     if (mounted) {
@@ -185,6 +169,40 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
 
   int _count(String status) =>
       _players.where((p) => _attendance[p.id]?.status == status).length;
+
+  /// Llegadas marcadas por la propia jugadora en el modo kiosco, pendientes de que el entrenador confirme.
+  List<PlayerRow> get _kioskPending =>
+      _players.where((p) => _attendance[p.id]?.source == 'Kiosk').toList();
+
+  Future<void> _confirmKiosk() async {
+    final pending = _kioskPending;
+    if (pending.isEmpty) return;
+    for (final player in pending) {
+      final row = _attendance[player.id];
+      if (row == null) continue;
+      await _saveOnly(player, row.status, source: 'Staff');
+    }
+    HapticFeedback.mediumImpact();
+    await _reload();
+    await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
+    _triggerSync();
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Llegadas confirmadas: ${pending.length}.')),
+        );
+    }
+  }
+
+  Future<void> _openKiosk() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => KioskScreen(sessionId: widget.sessionId),
+      ),
+    );
+    await _reload();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -315,6 +333,47 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                               ),
                           ],
                         ),
+                        if (_kioskPending.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.warningTint,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.qr_code_2,
+                                  color: AppColors.warning,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${_kioskPending.length} llegada${_kioskPending.length == 1 ? '' : 's'} marcada${_kioskPending.length == 1 ? '' : 's'} en el kiosco, por confirmar.',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.warning,
+                                    ),
+                                  ),
+                                ),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(0, 40),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    backgroundColor: AppColors.warning,
+                                    foregroundColor: AppColors.onPrimary,
+                                  ),
+                                  onPressed: _confirmKiosk,
+                                  child: const Text('Confirmar'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         if (isOpen && _players.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           OutlinedButton.icon(
@@ -359,21 +418,42 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                 color: AppColors.canvas,
                 border: Border(top: BorderSide(color: AppColors.hairline)),
               ),
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(56),
-                ),
-                onPressed: () => _goToSession(session),
-                icon: Icon(
-                  isOpen
-                      ? Icons.sports_volleyball_outlined
-                      : Icons.summarize_outlined,
-                ),
-                label: Text(
-                  isOpen
-                      ? 'Ir a la sesión en cancha'
-                      : 'Ver resumen de la sesión',
-                ),
+              child: Row(
+                children: [
+                  if (isOpen) ...[
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 56),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      onPressed: _openKiosk,
+                      icon: const Icon(Icons.qr_code_2),
+                      label: const Text(
+                        'Kiosco',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(56),
+                      ),
+                      onPressed: () => _goToSession(session),
+                      icon: Icon(
+                        isOpen
+                            ? Icons.sports_volleyball_outlined
+                            : Icons.summarize_outlined,
+                      ),
+                      label: Text(
+                        isOpen
+                            ? 'Ir a la sesión en cancha'
+                            : 'Ver resumen de la sesión',
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -383,7 +463,9 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   }
 
   Widget _playerCard(PlayerRow player, bool isOpen) {
-    final status = _attendance[player.id]?.status;
+    final attendance = _attendance[player.id];
+    final status = attendance?.status;
+    final fromKiosk = attendance?.source == 'Kiosk';
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -423,17 +505,46 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                   ),
                 ),
                 if (status != null)
-                  Text(
-                    attendanceLabels[status] ?? status,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: _options
-                          .firstWhere(
-                            (o) => o.$1 == status,
-                            orElse: () => _options.first,
-                          )
-                          .$4,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: fromKiosk
+                          ? AppColors.warningTint
+                          : AppColors.surface,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (fromKiosk) ...[
+                          const Icon(
+                            Icons.qr_code_2,
+                            size: 15,
+                            color: AppColors.warning,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Text(
+                          fromKiosk
+                              ? 'Llegó · kiosco'
+                              : (attendanceLabels[status] ?? status),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: fromKiosk
+                                ? AppColors.warning
+                                : _options
+                                      .firstWhere(
+                                        (o) => o.$1 == status,
+                                        orElse: () => _options.first,
+                                      )
+                                      .$4,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
