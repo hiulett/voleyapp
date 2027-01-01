@@ -245,6 +245,11 @@ public sealed class Fee
         bool allowFinancialChanges,
         DateTimeOffset now)
     {
+        if (IsDeleted)
+        {
+            throw new InvalidOperationException("La cuota fue eliminada: ya no se puede editar.");
+        }
+
         if (Status == FeeStatus.Closed)
         {
             throw new InvalidOperationException("La cuota está cerrada: ya no se puede editar.");
