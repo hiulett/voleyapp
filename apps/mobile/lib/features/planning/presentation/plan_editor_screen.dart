@@ -339,7 +339,7 @@ class _PlanEditorScreenState extends ConsumerState<PlanEditorScreen> {
                         items: [
                           const DropdownMenuItem(
                             value: '',
-                            child: Text('Toda la academia'),
+                            child: Text('Academia'),
                           ),
                           for (final team in _teams)
                             DropdownMenuItem(
@@ -397,7 +397,7 @@ class _PlanEditorScreenState extends ConsumerState<PlanEditorScreen> {
                         keyboardType: TextInputType.number,
                         onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
-                          labelText: 'Bloque objetivo (min, opcional)',
+                          labelText: 'Bloque (min)',
                           hintText: 'Ej.: 180',
                           border: OutlineInputBorder(),
                         ),
@@ -408,7 +408,7 @@ class _PlanEditorScreenState extends ConsumerState<PlanEditorScreen> {
                       child: TextField(
                         controller: _description,
                         decoration: const InputDecoration(
-                          labelText: 'Descripción (opcional)',
+                          labelText: 'Descripción',
                           border: OutlineInputBorder(),
                         ),
                       ),

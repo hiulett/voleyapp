@@ -378,6 +378,11 @@ class _ChallengesTabState extends ConsumerState<ChallengesTab> {
       ? 'Sin fundamento'
       : (challengeFundamentalLabels[code] ?? code);
 
+  static String _unitLabel(String? unit) {
+    final u = (unit ?? '').trim();
+    return u.isEmpty ? 'intentos' : u;
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -461,7 +466,7 @@ class _ChallengesTabState extends ConsumerState<ChallengesTab> {
                             ),
                           ),
                           Text(
-                            '${_fundamentalLabel(c.fundamental)} · ${c.attempts} intentos${c.unit != null ? ' · ${c.unit}' : ''}',
+                            '${_fundamentalLabel(c.fundamental)} · ${c.attempts} ${_unitLabel(c.unit)}',
                             style: const TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
