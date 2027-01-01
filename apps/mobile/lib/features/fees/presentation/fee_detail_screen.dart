@@ -250,7 +250,7 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Eliminar cuota'),
         content: Text(
-          '¿Eliminar «${fee.name}»? Solo se puede eliminar si no tiene cargos, pagos ni entregas. Esta acción no se puede deshacer.',
+          '¿Eliminar «${fee.name}»? Dejará de aparecer en la lista de cuotas y no se podrá recuperar desde la app. Si tiene pagos o entregas, el historial económico se conserva internamente.',
         ),
         actions: [
           TextButton(

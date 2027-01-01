@@ -147,3 +147,21 @@ public sealed class FeeEditDomainTests
         Assert.Throws<InvalidOperationException>(() => fee.UpdateDetails("Otro", "Bus", 10m, FeeFrequency.Weekly, start.AddDays(1), null, null, null, DeliveryMethod.Manual, null, true, now.AddMinutes(7)));
     }
 }
+
+public sealed class FeeDeleteDomainTests
+{
+    [Fact]
+    public void Eliminar_cuota_es_logico_e_idempotente_y_bloquea_edicion()
+    {
+        var now = new DateTimeOffset(2027, 1, 10, 15, 0, 0, TimeSpan.Zero);
+        var fee = Fee.Create(Guid.NewGuid(), null, "Transporte", "Bus", 8m, FeeFrequency.Unique, new DateOnly(2027, 1, 4), null, null, null, "Aporte único", DeliveryMethod.Manual, null, Guid.NewGuid(), now);
+        var userId = Guid.NewGuid();
+        fee.Delete(userId, now.AddMinutes(1));
+        Assert.True(fee.IsDeleted);
+        Assert.Equal(userId, fee.DeletedByUserId);
+        var version = fee.Version;
+        fee.Delete(Guid.NewGuid(), now.AddMinutes(2));
+        Assert.Equal(version, fee.Version);
+        Assert.Throws<InvalidOperationException>(() => fee.UpdateDetails("Otro", "Bus", 8m, FeeFrequency.Unique, new DateOnly(2027, 1, 4), null, null, null, DeliveryMethod.Manual, null, true, now.AddMinutes(3)));
+    }
+}

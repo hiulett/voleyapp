@@ -112,8 +112,12 @@ public static class FeeEndpoints
         return parsed;
     }
 
-    private static async Task<Fee> LoadFeeAsync(VoleyDbContext db, Guid feeId, CancellationToken ct) =>
-        await db.Fees.FirstOrDefaultAsync(f => f.Id == feeId, ct) ?? throw new ApiException(404, "Cuota no encontrada.");
+    private static async Task<Fee> LoadFeeAsync(VoleyDbContext db, Guid feeId, CancellationToken ct)
+    {
+        var fee = await db.Fees.FirstOrDefaultAsync(f => f.Id == feeId && f.DeletedAt == null, ct)
+            ?? throw new ApiException(404, "Cuota no encontrada.");
+        return fee;
+    }
 
     private static async Task RequireFeeManagerAsync(VoleyDbContext db, AcademyContext ac, Fee fee, CancellationToken ct)
     {
@@ -296,36 +300,20 @@ public static class FeeEndpoints
         var fee = await LoadFeeAsync(db, id, ct);
         await RequireFeeManagerAsync(db, ac, fee, ct);
 
-        // Una cuota con movimientos económicos no se borra (el libro mayor es append-only): se cierra y pasa al historial.
+        // Eliminación lógica: la cuota desaparece de las listas, pero el libro mayor (cargos, pagos,
+        // entregas y eventos) es append-only y se conserva para auditoría.
         var hasMovements = await db.LedgerEntries.AnyAsync(l => l.FeeId == fee.Id, ct)
             || await db.FeeCharges.AnyAsync(c => c.FeeId == fee.Id, ct)
             || await db.Payments.AnyAsync(p => p.FeeId == fee.Id, ct)
             || await db.FeeDeliveries.AnyAsync(d => d.FeeId == fee.Id, ct)
             || await db.FeeWithdrawals.AnyAsync(w => w.FeeId == fee.Id, ct);
-        if (hasMovements)
-        {
-            throw new ApiException(409, "La cuota ya tiene movimientos (cargos, pagos o entregas) y no se puede eliminar. Puedes cerrarla para enviarla al historial.");
-        }
 
-        var now = clock.UtcNow;
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var participantIds = await db.FeeParticipants.Where(p => p.FeeId == fee.Id).Select(p => p.Id).ToListAsync(ct);
-        if (participantIds.Count > 0)
-        {
-            await db.FeeRuleAcceptances.Where(x => participantIds.Contains(x.FeeParticipantId)).ExecuteDeleteAsync(ct);
-        }
-
-        await db.FeeEvents.Where(x => x.FeeId == fee.Id).ExecuteDeleteAsync(ct);
-        await db.FeeLotteryDraws.Where(x => x.FeeId == fee.Id).ExecuteDeleteAsync(ct);
-        await db.FeeParticipants.Where(x => x.FeeId == fee.Id).ExecuteDeleteAsync(ct);
-
+        fee.Delete(ac.UserId, clock.UtcNow);
         await audit.LogAsync(
             ac.AcademyId, ac.UserId, ac.MembershipId, "fee.deleted", "fee", fee.Id.ToString(),
-            before: new { fee.Name, fee.Purpose, fee.Amount, Status = fee.Status.ToString(), fee.StartsOn },
+            after: new { fee.Name, fee.Purpose, fee.Amount, Status = fee.Status.ToString(), HasMovements = hasMovements },
             ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
-        db.Fees.Remove(fee);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
         return Results.NoContent();
     }
 
@@ -335,7 +323,7 @@ public static class FeeEndpoints
     {
         await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
 
-        IQueryable<Fee> query = db.Fees.AsNoTracking();
+        IQueryable<Fee> query = db.Fees.AsNoTracking().Where(f => f.DeletedAt == null);
         if (!ac.IsAdmin)
         {
             var teamIds = await ac.GetStaffTeamIdsAsync(ct);
@@ -604,7 +592,7 @@ public static class FeeEndpoints
             from p in db.FeeParticipants.AsNoTracking()
             join f in db.Fees.AsNoTracking() on p.FeeId equals f.Id
             join pl in db.Players.AsNoTracking() on p.PlayerId equals pl.Id
-            where playerIds.Contains(p.PlayerId)
+            where playerIds.Contains(p.PlayerId) && f.DeletedAt == null
             orderby f.CreatedAt descending
             select new { Fee = f, Participant = p, PlayerName = pl.FullName }).ToListAsync(ct);
 

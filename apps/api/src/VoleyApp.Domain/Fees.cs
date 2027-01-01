@@ -79,6 +79,11 @@ public sealed class Fee
     public DateTimeOffset UpdatedAt { get; private set; }
     public long Version { get; private set; }
 
+    /// <summary>Eliminación lógica: la cuota deja de mostrarse pero su historial económico se conserva.</summary>
+    public DateTimeOffset? DeletedAt { get; private set; }
+    public Guid? DeletedByUserId { get; private set; }
+    public bool IsDeleted => DeletedAt is not null;
+
     private Fee()
     {
     }
@@ -179,6 +184,22 @@ public sealed class Fee
         }
 
         Status = FeeStatus.Closed;
+        Touch(now);
+    }
+
+    /// <summary>
+    /// Elimina la cuota de la vista (eliminación lógica). No se borran pagos, cargos, entregas ni eventos:
+    /// el libro mayor es append-only y debe conservarse para auditoría.
+    /// </summary>
+    public void Delete(Guid userId, DateTimeOffset now)
+    {
+        if (DeletedAt is not null)
+        {
+            return;
+        }
+
+        DeletedAt = now;
+        DeletedByUserId = userId;
         Touch(now);
     }
 
