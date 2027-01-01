@@ -56,6 +56,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
     final sync = ref.watch(syncControllerProvider);
+    // La opción manual de sincronizar solo se muestra si no hay internet o falló la última sync.
+    final offline = ref.watch(offlineProvider);
     final unread = ref.watch(notificationsControllerProvider).unreadCount;
     final badgeLabel = unread > 99 ? '99+' : '$unread';
 
@@ -88,17 +90,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           ),
           actions: [
-            IconButton(
-              tooltip: 'Sincronizar ahora',
-              icon: sync.syncing
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 3),
-                    )
-                  : const Icon(Icons.sync),
-              onPressed: sync.syncing ? null : _syncNow,
-            ),
+            if (offline)
+              IconButton(
+                tooltip: 'Reintentar sincronización',
+                icon: sync.syncing
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 3),
+                      )
+                    : const Icon(Icons.cloud_sync_outlined),
+                onPressed: sync.syncing ? null : _syncNow,
+              ),
             IconButton(
               tooltip: 'Cerrar sesión',
               icon: const Icon(Icons.logout),
@@ -274,6 +277,7 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
   @override
   Widget build(BuildContext context) {
     final sync = ref.watch(syncControllerProvider);
+    final offline = ref.watch(offlineProvider);
 
     ref.listen<SyncState>(syncControllerProvider, (previous, next) {
       if (previous?.syncing == true && !next.syncing) {
@@ -291,7 +295,11 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
             padding: const EdgeInsets.all(16),
             physics: const AlwaysScrollableScrollPhysics(),
             children: [
-              _SyncBanner(sync: sync),
+              // Solo sin conexión: con internet todo se guarda solo y no hay nada que tocar.
+              if (offline) ...[
+                _SyncBanner(sync: sync, onRetry: _syncNow),
+                const SizedBox(height: 12),
+              ],
               if (data == null)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 48),
@@ -543,50 +551,35 @@ class _SectionTitle extends StatelessWidget {
   );
 }
 
+/// Aviso que SOLO aparece cuando no hay conexión (o falló la última sincronización).
+/// Con internet, la app guarda y envía cada cambio al instante sin mostrar botones.
 class _SyncBanner extends StatelessWidget {
-  const _SyncBanner({required this.sync});
+  const _SyncBanner({required this.sync, required this.onRetry});
 
   final SyncState sync;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
-    Color background;
-    Color foreground;
-    IconData icon;
-    String text;
-
-    if (sync.syncing) {
-      background = AppColors.navyTint;
-      foreground = AppColors.ink;
-      icon = Icons.sync;
-      text = 'Sincronizando…';
-    } else if (sync.error != null) {
-      background = const Color(0xFFFFF4E5);
-      foreground = AppColors.warning;
-      icon = Icons.cloud_off_outlined;
-      final error = sync.error!.toLowerCase();
-      final isNetwork =
-          error.contains('sin conexión') || error.contains('error de red');
-      text =
-          '${isNetwork ? 'Sin conexión' : 'No se pudo sincronizar'} · ${sync.pending} cambio${sync.pending == 1 ? '' : 's'} pendiente${sync.pending == 1 ? '' : 's'}';
-    } else {
-      background = AppColors.successTint;
-      foreground = AppColors.success;
-      icon = Icons.cloud_done_outlined;
-      text = sync.pending > 0
-          ? 'Al día · ${sync.pending} pendiente${sync.pending == 1 ? '' : 's'} por enviar'
-          : 'Al día · todo sincronizado';
-    }
+    const background = Color(0xFFFFF4E5);
+    const foreground = AppColors.warning;
+    final error = sync.error?.toLowerCase() ?? '';
+    final isNetwork =
+        error.isEmpty ||
+        error.contains('sin conexión') ||
+        error.contains('error de red');
+    final text =
+        '${isNetwork ? 'Sin conexión' : 'No se pudo sincronizar'} · ${sync.pending} cambio${sync.pending == 1 ? '' : 's'} pendiente${sync.pending == 1 ? '' : 's'}';
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
-          Icon(icon, color: foreground),
+          const Icon(Icons.cloud_off_outlined, color: foreground),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -594,27 +587,38 @@ class _SyncBanner extends StatelessWidget {
               children: [
                 Text(
                   text,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     color: foreground,
                     fontSize: 16,
                   ),
                 ),
-                if (sync.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      (sync.error!.toLowerCase().contains('sin conexión') ||
-                              sync.error!.toLowerCase().contains(
-                                'error de red',
-                              ))
-                          ? 'Los cambios quedan guardados en el teléfono y se enviarán al recuperar la conexión.'
-                          : sync.error!,
-                      style: TextStyle(color: foreground, fontSize: 13),
-                    ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    isNetwork
+                        ? 'Los cambios quedan guardados en el teléfono y se enviarán solos al recuperar la conexión.'
+                        : (sync.error ?? ''),
+                    style: const TextStyle(color: foreground, fontSize: 13),
                   ),
+                ),
               ],
             ),
+          ),
+          const SizedBox(width: 6),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: foreground),
+            onPressed: sync.syncing ? null : onRetry,
+            child: sync.syncing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                  )
+                : const Text(
+                    'Reintentar',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
           ),
         ],
       ),

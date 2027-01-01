@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,10 +6,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/api_client.dart';
 import '../auth/auth_controller.dart';
 import '../db/local_database.dart';
+import 'connectivity.dart';
 
-final syncControllerProvider = StateNotifierProvider<SyncController, SyncState>(
-  (ref) => SyncController(ref),
-);
+final syncControllerProvider = StateNotifierProvider<SyncController, SyncState>((
+  ref,
+) {
+  final controller = SyncController(ref);
+  // Al recuperar internet, sincroniza sola de inmediato (sin tocar ningún botón).
+  ref.listen<bool>(connectivityProvider, (previous, next) {
+    if (previous == false && next == true) {
+      unawaited(controller.refreshAll());
+    }
+  });
+  return controller;
+});
+
+/// Verdadero cuando el dispositivo no tiene red o la última sincronización falló
+/// (servidor inalcanzable). Solo en ese caso se ofrece la opción manual de sincronizar:
+/// con internet la app guarda y envía cada cambio al instante, sin botones.
+final offlineProvider = Provider<bool>((ref) {
+  final online = ref.watch(connectivityProvider);
+  final sync = ref.watch(syncControllerProvider);
+  return !online || sync.error != null;
+});
 
 class SyncState {
   const SyncState({
@@ -55,7 +75,18 @@ class SyncController extends StateNotifier<SyncState> {
   LocalDatabase get _db => _ref.read(localDbProvider);
   ApiClient get _api => _ref.read(apiClientProvider);
 
-  void reset() => state = const SyncState();
+  /// Si llega un cambio mientras hay una sincronización en curso, se encadena otra
+  /// pasada apenas termine para que nada quede esperando (guardado al instante).
+  bool _rerunRequested = false;
+
+  /// Se incrementa al cerrar sesión para descartar el resultado de una sync en vuelo.
+  int _runId = 0;
+
+  void reset() {
+    _rerunRequested = false;
+    _runId++;
+    state = const SyncState();
+  }
 
   Future<void> refreshPendingOnly() async {
     state = state.copyWith(
@@ -65,22 +96,18 @@ class SyncController extends StateNotifier<SyncState> {
   }
 
   Future<void> refreshAll() async {
-    if (state.syncing) return;
+    if (state.syncing) {
+      _rerunRequested = true;
+      return;
+    }
+    final runId = _runId;
     state = state.copyWith(syncing: true, clearError: true);
     try {
-      if (!await _db.bootstrapped()) {
-        final resp = await _api.bootstrap();
-        await _db.applyBootstrap(
-          Map<String, dynamic>.from(resp['data'] as Map),
-          (resp['cursor'] as num?)?.toInt() ?? 0,
-        );
-      }
-
-      await _pushPending();
-      await _pullAll();
-
-      final conflicts = await _api.listConflicts();
-      await _db.replaceConflicts(conflicts);
+      do {
+        _rerunRequested = false;
+        await _syncOnce();
+      } while (_rerunRequested && mounted && runId == _runId);
+      if (runId != _runId) return;
 
       state = state.copyWith(
         syncing: false,
@@ -91,6 +118,8 @@ class SyncController extends StateNotifier<SyncState> {
         lastSync: DateTime.now(),
       );
     } catch (e) {
+      _rerunRequested = false;
+      if (runId != _runId) return;
       state = state.copyWith(
         syncing: false,
         bootstrapped: await _db.bootstrapped(),
@@ -99,6 +128,22 @@ class SyncController extends StateNotifier<SyncState> {
         error: ApiClient.messageOf(e),
       );
     }
+  }
+
+  Future<void> _syncOnce() async {
+    if (!await _db.bootstrapped()) {
+      final resp = await _api.bootstrap();
+      await _db.applyBootstrap(
+        Map<String, dynamic>.from(resp['data'] as Map),
+        (resp['cursor'] as num?)?.toInt() ?? 0,
+      );
+    }
+
+    await _pushPending();
+    await _pullAll();
+
+    final conflicts = await _api.listConflicts();
+    await _db.replaceConflicts(conflicts);
   }
 
   Future<void> _pushPending() async {

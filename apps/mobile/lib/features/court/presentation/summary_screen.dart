@@ -193,6 +193,16 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
     final canReopen =
         membership != null &&
         (membership.isAdmin || membership.roles.contains('Coach'));
+    // La opción de sincronizar solo se muestra sin conexión (o si falló la última sync).
+    final offline = ref.watch(offlineProvider);
+    final syncState = ref.watch(syncControllerProvider);
+
+    ref.listen<SyncState>(syncControllerProvider, (previous, next) {
+      // Cuando termina cualquier sincronización, recarga para ver lo anotado por otras personas.
+      if (previous?.syncing == true && !next.syncing) {
+        _reload();
+      }
+    });
 
     return Scaffold(
       appBar: AppBar(
@@ -277,21 +287,27 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
               ),
             ),
           const SizedBox(height: 8),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(56),
+          if (offline) ...[
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+              ),
+              onPressed: (_syncing || syncState.syncing) ? null : _syncNow,
+              icon: (_syncing || syncState.syncing)
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 3),
+                    )
+                  : const Icon(Icons.cloud_sync_outlined),
+              label: Text(
+                (_syncing || syncState.syncing)
+                    ? 'Sincronizando…'
+                    : 'Reintentar sincronización',
+              ),
             ),
-            onPressed: _syncing ? null : _syncNow,
-            icon: _syncing
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 3),
-                  )
-                : const Icon(Icons.sync),
-            label: Text(_syncing ? 'Sincronizando…' : 'Sincronizar ahora'),
-          ),
-          const SizedBox(height: 10),
+            const SizedBox(height: 10),
+          ],
           if (!session.isOpen && canReopen) ...[
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(

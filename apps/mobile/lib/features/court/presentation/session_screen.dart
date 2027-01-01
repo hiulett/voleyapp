@@ -9,6 +9,7 @@ import '../../../app/theme.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/models.dart';
 import '../../../core/stats/stats_calculator.dart';
+import '../../../core/sync/connectivity.dart';
 import '../../../core/sync/sync_controller.dart';
 import 'summary_screen.dart';
 
@@ -50,7 +51,8 @@ class SessionScreen extends ConsumerStatefulWidget {
   ConsumerState<SessionScreen> createState() => _SessionScreenState();
 }
 
-class _SessionScreenState extends ConsumerState<SessionScreen> {
+class _SessionScreenState extends ConsumerState<SessionScreen>
+    with WidgetsBindingObserver {
   SessionRow? _session;
   List<PlayerRow> _players = [];
   Map<String, AttendanceRow> _attendance = {};
@@ -82,13 +84,23 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _reload();
-    // Auto-pull: mientras la sesión está abierta, trae lo que anotaron otras personas.
-    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _autoPull());
+    // Auto-pull: mientras la sesión está abierta, trae lo que anotaron otras personas cada 5 s.
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) => _autoPull());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Al volver a la app, sincroniza y recarga de inmediato.
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_autoPull());
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     _flashTimer?.cancel();
     _flashOutcomeTimer?.cancel();
@@ -103,6 +115,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     if (!mounted || _loading) return;
     final session = _session;
     if (session == null || !session.isOpen) return;
+    // Sin red no se intenta: cuando vuelva la conexión, el controlador de sync la retoma solo.
+    if (!ref.read(connectivityProvider)) return;
     final sync = ref.read(syncControllerProvider);
     if (sync.syncing) return;
     await ref.read(syncControllerProvider.notifier).refreshAll();
@@ -550,7 +564,9 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     });
 
     final isOpen = session.isOpen;
-    final totalPending = ref.watch(syncControllerProvider).pending;
+    final syncState = ref.watch(syncControllerProvider);
+    final offline = ref.watch(offlineProvider);
+    final totalPending = syncState.pending;
     final eyebrow = isOpen
         ? (totalPending > 0
               ? 'EN CURSO · $totalPending SIN ENVIAR'
@@ -588,11 +604,19 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Sincronizar ahora',
-            icon: const Icon(Icons.sync),
-            onPressed: _syncNow,
-          ),
+          // La opción de sincronizar solo aparece sin conexión (o si falló la última sync).
+          if (offline)
+            IconButton(
+              tooltip: 'Reintentar sincronización',
+              icon: syncState.syncing
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 3),
+                    )
+                  : const Icon(Icons.cloud_sync_outlined),
+              onPressed: syncState.syncing ? null : _syncNow,
+            ),
           if (isOpen)
             Padding(
               padding: const EdgeInsets.only(right: 8),
@@ -781,7 +805,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                 if (multiplePlayersWithActions) ...[
                   const SizedBox(height: 8),
                   const Text(
-                    'Las acciones de otras personas se descargan solas cada 10 segundos.',
+                    'Lo que anotan las demás personas aparece solo en unos segundos.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
