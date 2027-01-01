@@ -258,19 +258,42 @@ public static class CalendarEndpoints
         }
 
         var future = await db.EventOccurrences
-            .Where(o => o.EventId == evt.Id && o.Status == OccurrenceStatus.Scheduled && o.StartsAt >= now)
+            .Where(o => o.EventId == evt.Id && o.StartsAt >= now)
             .ToListAsync(ct);
-        foreach (var occurrence in future)
+        var futureIds = future.Select(o => o.Id).ToList();
+        var linkedIds = futureIds.Count == 0
+            ? []
+            : await db.Sessions.Where(s => s.OccurrenceId != null && futureIds.Contains(s.OccurrenceId.Value))
+                .Select(s => s.OccurrenceId!.Value).ToListAsync(ct);
+        var linkedSet = linkedIds.ToHashSet();
+
+        // Las ocurrencias futuras programadas sin sesión se reemplazan por las nuevas según el horario editado.
+        // Las que ya tienen una sesión creada se conservan (canceladas) y bloquean su fecha original
+        // (índice único por evento + fecha original), igual que las ya canceladas o reprogramadas.
+        var toDelete = future
+            .Where(o => o.Status == OccurrenceStatus.Scheduled && !linkedSet.Contains(o.Id))
+            .ToList();
+        var kept = future.Where(o => !(o.Status == OccurrenceStatus.Scheduled && !linkedSet.Contains(o.Id))).ToList();
+        db.EventOccurrences.RemoveRange(toDelete);
+        foreach (var occurrence in kept.Where(o => o.Status == OccurrenceStatus.Scheduled))
         {
             occurrence.Cancel("Horario actualizado", now);
         }
 
-        var created = BuildOccurrences(evt, tz, now).Where(o => o.StartsAt >= now).ToList();
+        var deleteIds = toDelete.Select(o => o.Id).ToHashSet();
+        var takenStarts = (await db.EventOccurrences.AsNoTracking()
+                .Where(o => o.EventId == evt.Id && o.OriginallyStartsAt >= now && !deleteIds.Contains(o.Id))
+                .Select(o => o.OriginallyStartsAt)
+                .ToListAsync(ct))
+            .ToHashSet();
+        var created = BuildOccurrences(evt, tz, now)
+            .Where(o => o.StartsAt >= now && !takenStarts.Contains(o.OriginallyStartsAt))
+            .ToList();
         db.EventOccurrences.AddRange(created);
 
         await audit.LogAsync(
             ac.AcademyId, ac.UserId, ac.MembershipId, "event.updated", "event", evt.Id.ToString(),
-            after: new { evt.Title, Type = eventType.ToString(), evt.StartsAt, evt.EndsAt, evt.PlanId, CancelledFuture = future.Count, NewOccurrences = created.Count },
+            after: new { evt.Title, Type = eventType.ToString(), evt.StartsAt, evt.EndsAt, evt.PlanId, ReplacedFuture = toDelete.Count, KeptFuture = kept.Count, NewOccurrences = created.Count },
             ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         await db.SaveChangesAsync(ct);
 
