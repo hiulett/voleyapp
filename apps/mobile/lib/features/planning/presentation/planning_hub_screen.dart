@@ -39,7 +39,9 @@ class _PlanningHubScreenState extends State<PlanningHubScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'PLANIFICACIÓN',
+              'PLANIFICAR ANTES DE LLEGAR A LA CANCHA',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
@@ -48,11 +50,13 @@ class _PlanningHubScreenState extends State<PlanningHubScreen>
                 fontFamily: kBodyFont,
               ),
             ),
-            Text(
-              'Planificar antes de llegar a la cancha',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontSize: 22,
+            const Text(
+              'Planificación',
+              style: TextStyle(
+                fontFamily: kDisplayFont,
+                fontSize: 28,
                 fontWeight: FontWeight.w800,
+                color: AppColors.ink,
               ),
             ),
           ],
@@ -61,14 +65,15 @@ class _PlanningHubScreenState extends State<PlanningHubScreen>
           controller: _controller,
           labelColor: AppColors.canvas,
           unselectedLabelColor: AppColors.ink,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
           labelStyle: const TextStyle(
             fontFamily: kBodyFont,
-            fontSize: 13,
+            fontSize: 12.5,
             fontWeight: FontWeight.w800,
           ),
           unselectedLabelStyle: const TextStyle(
             fontFamily: kBodyFont,
-            fontSize: 13,
+            fontSize: 12.5,
             fontWeight: FontWeight.w700,
           ),
           indicator: BoxDecoration(

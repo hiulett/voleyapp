@@ -411,10 +411,10 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
   /// Tarjetas del dashboard para la sección «Planificación»: planes, biblioteca, retos y horario.
   Widget _planningCards() {
     final cards = [
-      (0, 'Planes', 'Plantillas de sesión', Icons.checklist),
-      (1, 'Biblioteca', 'Ejercicios y descansos', Icons.fitness_center),
-      (2, 'Retos', 'Retos medibles', Icons.timer_outlined),
-      (3, 'Horario', 'Franjas semanales', Icons.event_note_outlined),
+      (0, 'Planes', 'Plantillas', Icons.checklist),
+      (1, 'Biblioteca', 'Ejercicios', Icons.fitness_center),
+      (2, 'Retos', 'Medibles', Icons.timer_outlined),
+      (3, 'Horario', 'Semanal', Icons.event_note_outlined),
     ];
     return GridView.count(
       crossAxisCount: 2,
