@@ -4,7 +4,16 @@ public enum EventType
 {
     Practice,
     Match,
-    Event
+    Event,
+
+    /// <summary>Entrenamiento planificado (franja del horario semanal).</summary>
+    Training,
+
+    /// <summary>Ejercicio individual.</summary>
+    Individual,
+
+    /// <summary>Sesión de reto medible.</summary>
+    MeasurableChallenge
 }
 
 public enum RecurrenceType
@@ -35,6 +44,7 @@ public sealed class Event
     public EventType Type { get; private set; }
     public string Title { get; private set; } = string.Empty;
     public string? Location { get; private set; }
+    public Guid? PlanId { get; private set; }
     public DateTimeOffset StartsAt { get; private set; }
     public DateTimeOffset EndsAt { get; private set; }
     public RecurrenceType RecurrenceType { get; private set; }
@@ -64,35 +74,10 @@ public sealed class Event
         IEnumerable<int>? recurrenceDays,
         DateOnly? recurrenceUntil,
         Guid createdByUserId,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        Guid? planId = null)
     {
-        if (string.IsNullOrWhiteSpace(title))
-        {
-            throw new ArgumentException("El título del evento es obligatorio.", nameof(title));
-        }
-
-        if (endsAt <= startsAt)
-        {
-            throw new ArgumentException("El evento debe terminar después de empezar.", nameof(endsAt));
-        }
-
-        string? days = null;
-        if (recurrenceType == RecurrenceType.Weekly)
-        {
-            var list = (recurrenceDays ?? []).Distinct().OrderBy(d => d).ToList();
-            if (list.Count == 0 || list.Any(d => d is < 1 or > 7))
-            {
-                throw new ArgumentException("La repetición semanal requiere días ISO (1–7).", nameof(recurrenceDays));
-            }
-
-            if (recurrenceUntil is null || recurrenceUntil < DateOnly.FromDateTime(startsAt.UtcDateTime))
-            {
-                throw new ArgumentException("La repetición semanal requiere una fecha de fin válida.", nameof(recurrenceUntil));
-            }
-
-            days = string.Join(',', list);
-        }
-
+        var days = ValidateAndFormat(recurrenceType, title, startsAt, endsAt, recurrenceDays, recurrenceUntil);
         return new Event
         {
             Id = Guid.CreateVersion7(now),
@@ -101,6 +86,7 @@ public sealed class Event
             Type = type,
             Title = title.Trim(),
             Location = string.IsNullOrWhiteSpace(location) ? null : location.Trim(),
+            PlanId = planId,
             StartsAt = startsAt,
             EndsAt = endsAt,
             RecurrenceType = recurrenceType,
@@ -112,6 +98,75 @@ public sealed class Event
             UpdatedAt = now,
             Version = 1
         };
+    }
+
+    /// <summary>Edita el evento (usado por el horario semanal: tipo, hora, días, plan sugerido).</summary>
+    public void Update(
+        EventType type,
+        string title,
+        string? location,
+        DateTimeOffset startsAt,
+        DateTimeOffset endsAt,
+        RecurrenceType recurrenceType,
+        IEnumerable<int>? recurrenceDays,
+        DateOnly? recurrenceUntil,
+        Guid? planId,
+        DateTimeOffset now)
+    {
+        if (Status == EventStatus.Cancelled)
+        {
+            throw new InvalidOperationException("No se puede editar un evento cancelado.");
+        }
+
+        var days = ValidateAndFormat(recurrenceType, title, startsAt, endsAt, recurrenceDays, recurrenceUntil);
+        Type = type;
+        Title = title.Trim();
+        Location = string.IsNullOrWhiteSpace(location) ? null : location.Trim();
+        PlanId = planId;
+        StartsAt = startsAt;
+        EndsAt = endsAt;
+        RecurrenceType = recurrenceType;
+        RecurrenceDays = days;
+        RecurrenceUntil = recurrenceType == RecurrenceType.Weekly ? recurrenceUntil : null;
+        UpdatedAt = now;
+        Version++;
+    }
+
+    private static string? ValidateAndFormat(
+        RecurrenceType repeats,
+        string title,
+        DateTimeOffset startsAt,
+        DateTimeOffset endsAt,
+        IEnumerable<int>? recurrenceDays,
+        DateOnly? recurrenceUntil)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            throw new ArgumentException("El título del evento es obligatorio.", nameof(title));
+        }
+
+        if (endsAt <= startsAt)
+        {
+            throw new ArgumentException("El evento debe terminar después de empezar.", nameof(endsAt));
+        }
+
+        if (repeats != RecurrenceType.Weekly)
+        {
+            return null;
+        }
+
+        var list = (recurrenceDays ?? []).Distinct().OrderBy(d => d).ToList();
+        if (list.Count == 0 || list.Any(d => d is < 1 or > 7))
+        {
+            throw new ArgumentException("La repetición semanal requiere días ISO (1–7).", nameof(recurrenceDays));
+        }
+
+        if (recurrenceUntil is null || recurrenceUntil < DateOnly.FromDateTime(startsAt.UtcDateTime))
+        {
+            throw new ArgumentException("La repetición semanal requiere una fecha de fin válida.", nameof(recurrenceUntil));
+        }
+
+        return string.Join(',', list);
     }
 
     public int[] GetRecurrenceDays() =>

@@ -14,6 +14,7 @@ import '../../court/presentation/attendance_hub_screen.dart';
 import '../../court/presentation/attendance_screen.dart';
 import '../../court/presentation/inventory_screen.dart';
 import '../../court/presentation/new_session_sheet.dart';
+import '../../planning/presentation/planning_hub_screen.dart';
 import '../../court/presentation/session_screen.dart';
 import '../../court/presentation/summary_screen.dart';
 import '../../notifications/notification_pusher.dart';
@@ -398,6 +399,90 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
     if (mounted) _reload();
   }
 
+  Future<void> _openPlanning(int tab) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlanningHubScreen(initialTab: tab),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
+  /// Tarjetas del dashboard para la sección «Planificación»: planes, biblioteca, retos y horario.
+  Widget _planningCards() {
+    final cards = [
+      (0, 'Planes', 'Plantillas de entrenamiento', Icons.checklist),
+      (1, 'Biblioteca', 'Ejercicios y descansos', Icons.fitness_center),
+      (2, 'Retos', 'Retos medibles', Icons.timer_outlined),
+      (3, 'Horario', 'Franjas semanales', Icons.event_note_outlined),
+    ];
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      childAspectRatio: 2.35,
+      children: [
+        for (final c in cards)
+          Card(
+            margin: EdgeInsets.zero,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => _openPlanning(c.$1),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryTint,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(c.$4, color: AppColors.primary, size: 22),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            c.$2,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            c.$3,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.inkSoft,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sync = ref.watch(syncControllerProvider);
@@ -463,6 +548,9 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                     },
                   ),
                 ],
+                const SizedBox(height: 20),
+                _SectionTitle('Planificación'),
+                _planningCards(),
                 const SizedBox(height: 20),
                 _SectionTitle('Hoy'),
                 if (data.todaySessions.isEmpty)

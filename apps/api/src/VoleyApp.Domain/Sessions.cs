@@ -298,6 +298,33 @@ public sealed class ChallengeDefinition
             CreatedAt = now
         };
     }
+
+    public void Update(
+        string name,
+        string? description,
+        Fundamental? fundamental,
+        int attempts,
+        string protocol,
+        string? unit,
+        DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(protocol) || attempts <= 0)
+        {
+            throw new ArgumentException("El reto medible requiere nombre, protocolo escrito e intentos mayores que cero.");
+        }
+
+        Name = name.Trim();
+        Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        Fundamental = fundamental;
+        Attempts = attempts;
+        Protocol = protocol.Trim();
+        Unit = string.IsNullOrWhiteSpace(unit) ? null : unit.Trim();
+    }
+
+    public void Deactivate()
+    {
+        IsActive = false;
+    }
 }
 
 /// <summary>

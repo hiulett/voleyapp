@@ -33,7 +33,7 @@ public sealed record TeamPlayerSyncDto(Guid Id, Guid TeamId, Guid PlayerId, Date
 
 public sealed record PlayerRosterSyncDto(Guid Id, string FullName, int? JerseyNumber, DateOnly BirthDate, string? Position);
 
-public sealed record EventSyncDto(Guid Id, Guid TeamId, string Type, string Title, string? Location, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string RecurrenceType, string? RecurrenceDays, DateOnly? RecurrenceUntil, string Status, long Version);
+public sealed record EventSyncDto(Guid Id, Guid TeamId, string Type, string Title, string? Location, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string RecurrenceType, string? RecurrenceDays, DateOnly? RecurrenceUntil, string Status, long Version, Guid? PlanId);
 
 public sealed record OccurrenceSyncDto(Guid Id, Guid EventId, Guid TeamId, DateTimeOffset OriginallyStartsAt, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string? Location, string Status, string? ChangeReason, long Version);
 
@@ -598,7 +598,7 @@ public static class SyncEndpoints
         changes.AddRange(players.Select(p => Change("player", p.Id, p.ServerSeq, new PlayerRosterSyncDto(p.Id, p.FullName, p.JerseyNumber, p.BirthDate, p.Position))));
 
         var events = await db.Events.AsNoTracking().Where(e => teamIds.Contains(e.TeamId) && e.ServerSeq > cur).OrderBy(e => e.ServerSeq).Take(take).ToListAsync(ct);
-        changes.AddRange(events.Select(e => Change("event", e.Id, e.ServerSeq, new EventSyncDto(e.Id, e.TeamId, e.Type.ToString(), e.Title, e.Location, e.StartsAt, e.EndsAt, e.RecurrenceType.ToString(), e.RecurrenceDays, e.RecurrenceUntil, e.Status.ToString(), e.Version))));
+        changes.AddRange(events.Select(e => Change("event", e.Id, e.ServerSeq, new EventSyncDto(e.Id, e.TeamId, e.Type.ToString(), e.Title, e.Location, e.StartsAt, e.EndsAt, e.RecurrenceType.ToString(), e.RecurrenceDays, e.RecurrenceUntil, e.Status.ToString(), e.Version, e.PlanId))));
 
         var occs = await db.EventOccurrences.AsNoTracking().Where(o => teamIds.Contains(o.TeamId) && o.ServerSeq > cur).OrderBy(o => o.ServerSeq).Take(take).ToListAsync(ct);
         changes.AddRange(occs.Select(o => Change("event_occurrence", o.Id, o.ServerSeq, new OccurrenceSyncDto(o.Id, o.EventId, o.TeamId, o.OriginallyStartsAt, o.StartsAt, o.EndsAt, o.Location, o.Status.ToString(), o.ChangeReason, o.Version))));
@@ -724,7 +724,7 @@ public static class SyncEndpoints
             Players = players,
             ChallengeDefinitions = challenges,
             PhysicalTestDefinitions = physicalDefs,
-            Events = events.Select(e => new EventSyncDto(e.Id, e.TeamId, e.Type.ToString(), e.Title, e.Location, e.StartsAt, e.EndsAt, e.RecurrenceType.ToString(), e.RecurrenceDays, e.RecurrenceUntil, e.Status.ToString(), e.Version)),
+            Events = events.Select(e => new EventSyncDto(e.Id, e.TeamId, e.Type.ToString(), e.Title, e.Location, e.StartsAt, e.EndsAt, e.RecurrenceType.ToString(), e.RecurrenceDays, e.RecurrenceUntil, e.Status.ToString(), e.Version, e.PlanId)),
             Occurrences = occurrences.Select(o => new OccurrenceSyncDto(o.Id, o.EventId, o.TeamId, o.OriginallyStartsAt, o.StartsAt, o.EndsAt, o.Location, o.Status.ToString(), o.ChangeReason, o.Version)),
             Sessions = openSessions.Select(SessionDto),
             SessionPlayers = sessionPlayers,

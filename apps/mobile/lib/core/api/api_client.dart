@@ -799,6 +799,164 @@ class ApiClient {
     return resp.data!;
   }
 
+  /// Envía el resultado de ejecutar el plan con el temporizador (hecho / saltado / tiempo real).
+  Future<Map<String, dynamic>> saveSessionPlanRun(
+    String sessionId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/sessions/$sessionId/plan/run',
+        data: {'items': items},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  // ------------------------------------------------------------------ planes de entrenamiento (plantillas)
+
+  Future<List<dynamic>> trainingPlans({
+    String? teamId,
+    String? activity,
+  }) async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>(
+        '/api/v1/training-plans',
+        queryParameters: {'teamId': ?teamId, 'activity': ?activity},
+        options: _options(),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<Map<String, dynamic>> trainingPlan(String id) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/training-plans/$id',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> createTrainingPlan(
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/training-plans',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> updateTrainingPlan(
+    String id,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.patch<Map<String, dynamic>>(
+        '/api/v1/training-plans/$id',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<void> deleteTrainingPlan(String id) async {
+    await _run(
+      () => _dio.delete<dynamic>(
+        '/api/v1/training-plans/$id',
+        options: _options(),
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> duplicateTrainingPlan(String id) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/training-plans/$id/duplicate',
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  // ------------------------------------------------------------------ retos medibles (definiciones)
+
+  Future<Map<String, dynamic>> createChallengeDefinition(
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/challenge-definitions',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> updateChallengeDefinition(
+    String id,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.patch<Map<String, dynamic>>(
+        '/api/v1/challenge-definitions/$id',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<void> deleteChallengeDefinition(String id) async {
+    await _run(
+      () => _dio.delete<dynamic>(
+        '/api/v1/challenge-definitions/$id',
+        options: _options(),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ horario (eventos del calendario)
+
+  Future<Map<String, dynamic>> createEvent(Map<String, dynamic> body) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/events',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> updateEvent(
+    String id,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.patch<Map<String, dynamic>>(
+        '/api/v1/events/$id',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<void> deleteEvent(String id) async {
+    await _run(
+      () => _dio.delete<dynamic>('/api/v1/events/$id', options: _options()),
+    );
+  }
+
   // ------------------------------------------------------------------ inventario del equipo
 
   Future<Map<String, dynamic>> teamInventory(String teamId) async {

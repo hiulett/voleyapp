@@ -16,6 +16,7 @@ class _TeamAttendance {
     required this.openSession,
     required this.presentCount,
     required this.markedCount,
+    this.todayOccurrence,
   });
 
   final TeamRow team;
@@ -23,6 +24,9 @@ class _TeamAttendance {
   final SessionRow? openSession;
   final int presentCount;
   final int markedCount;
+
+  /// Franja del horario de hoy sin sesión creada todavía (se preselecciona al crear la sesión).
+  final OccurrenceRow? todayOccurrence;
 
   bool get attendanceTaken => markedCount > 0;
 }
@@ -71,6 +75,29 @@ class _AttendanceHubScreenState extends ConsumerState<AttendanceHubScreen> {
             .length;
       }
 
+      // Franja del horario de hoy sin sesión: se usa para preseleccionar tipo y plan al crear la sesión.
+      OccurrenceRow? todayOccurrence;
+      if (openSession == null) {
+        final now = DateTime.now();
+        final occurrences = await db.teamOccurrences(
+          team.id,
+          limit: 4,
+          horizonDays: 1,
+        );
+        for (final o in occurrences) {
+          final local = DateTime.tryParse(o.startsAt)?.toLocal();
+          final sameDay =
+              local != null &&
+              local.year == now.year &&
+              local.month == now.month &&
+              local.day == now.day;
+          if (sameDay && !await db.hasSessionForOccurrence(o.id)) {
+            todayOccurrence = o;
+            break;
+          }
+        }
+      }
+
       result.add(
         _TeamAttendance(
           team: team,
@@ -78,6 +105,7 @@ class _AttendanceHubScreenState extends ConsumerState<AttendanceHubScreen> {
           openSession: openSession,
           presentCount: present,
           markedCount: marked,
+          todayOccurrence: todayOccurrence,
         ),
       );
     }
@@ -88,13 +116,18 @@ class _AttendanceHubScreenState extends ConsumerState<AttendanceHubScreen> {
     if (mounted) setState(() => _future = _load());
   }
 
-  Future<void> _takeAttendance(TeamRow team, SessionRow? session) async {
+  Future<void> _takeAttendance(
+    TeamRow team,
+    SessionRow? session, {
+    OccurrenceRow? todayOccurrence,
+  }) async {
     var sessionId = session?.id;
     sessionId ??= await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => NewSessionSheet(team: team),
+      builder: (_) =>
+          NewSessionSheet(team: team, initialOccurrence: todayOccurrence),
     );
     if (sessionId == null || !mounted) return;
     await Navigator.of(context).push(
@@ -284,9 +317,11 @@ class _AttendanceHubScreenState extends ConsumerState<AttendanceHubScreen> {
                 label: const Text('Tomar asistencia'),
               ),
             ] else ...[
-              const Text(
-                'Sin sesión abierta. Crea una para tomar la asistencia de hoy.',
-                style: TextStyle(
+              Text(
+                item.todayOccurrence == null
+                    ? 'Sin sesión abierta. Crea una para tomar la asistencia de hoy.'
+                    : 'Hoy en el horario: ${item.todayOccurrence!.title} · ${item.todayOccurrence!.typeLabel}. Crea la sesión y toma asistencia.',
+                style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                   color: AppColors.inkSoft,
@@ -297,7 +332,11 @@ class _AttendanceHubScreenState extends ConsumerState<AttendanceHubScreen> {
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(54),
                 ),
-                onPressed: () => _takeAttendance(team, null),
+                onPressed: () => _takeAttendance(
+                  team,
+                  null,
+                  todayOccurrence: item.todayOccurrence,
+                ),
                 icon: const Icon(Icons.how_to_reg_outlined),
                 label: const Text('Nueva sesión y asistencia'),
               ),

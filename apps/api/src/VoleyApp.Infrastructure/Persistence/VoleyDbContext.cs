@@ -61,6 +61,8 @@ public sealed class VoleyDbContext(DbContextOptions<VoleyDbContext> options) : D
 
     // Fase 5: planificador de entrenamientos e inventario
     public DbSet<Drill> Drills => Set<Drill>();
+    public DbSet<TrainingPlan> TrainingPlans => Set<TrainingPlan>();
+    public DbSet<TrainingPlanItem> TrainingPlanItems => Set<TrainingPlanItem>();
     public DbSet<SessionPlanItem> SessionPlanItems => Set<SessionPlanItem>();
     public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
     public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();

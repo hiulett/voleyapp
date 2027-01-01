@@ -51,6 +51,7 @@ dependencies:
   open_filex: ^5.0.0
   share_plus: ^13.3.1
   qr_flutter: ^4.1.0
+  audioplayers: ^6.7.1
 
 dev_dependencies:
   flutter_test:
@@ -73,6 +74,10 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - assets/sounds/beep.wav
+    - assets/sounds/rest_end.wav
 
   # Tipografías del design system "Cancha al mediodía" (Stitch):
   # Barlow Condensed para titulares y cifras; DM Sans para cuerpo y etiquetas.

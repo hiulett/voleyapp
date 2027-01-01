@@ -5,6 +5,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/models.dart';
+import '../models/planning_models.dart';
 
 /// Base local cifrada con SQLCipher (misma API que sqflite). Es la fuente de verdad de la interfaz:
 /// la app escribe aquí primero y el motor de sincronización empuja el outbox y trae cambios.
@@ -20,7 +21,7 @@ class LocalDatabase {
     final db = await openDatabase(
       path,
       password: encryptionKey,
-      version: 3,
+      version: 4,
       onCreate: (db, version) async {
         for (final statement in _schema) {
           await db.execute(statement);
@@ -38,6 +39,22 @@ class LocalDatabase {
           // v3: definiciones de reto para mostrar nombre/intentos/fundamento del reto en cancha.
           await db.execute(_challengeTable);
         }
+        if (oldVersion < 4) {
+          // v4: horario semanal (recurrencia y plan sugerido en eventos) y planificador de entrenamientos.
+          await db.execute('ALTER TABLE events ADD COLUMN plan_id TEXT');
+          await db.execute(
+            'ALTER TABLE events ADD COLUMN recurrence_type TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE events ADD COLUMN recurrence_days TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE events ADD COLUMN recurrence_until TEXT',
+          );
+          for (final statement in _planningTables) {
+            await db.execute(statement);
+          }
+        }
       },
     );
     return LocalDatabase._(db);
@@ -48,7 +65,7 @@ class LocalDatabase {
     'CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, season_label TEXT)',
     'CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, full_name TEXT NOT NULL, jersey_number INTEGER, birth_date TEXT, position TEXT)',
     'CREATE TABLE IF NOT EXISTS team_players (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, player_id TEXT NOT NULL, joined_on TEXT, left_on TEXT)',
-    'CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, team_id TEXT, type TEXT, title TEXT, location TEXT, starts_at TEXT, ends_at TEXT, status TEXT)',
+    'CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, team_id TEXT, type TEXT, title TEXT, location TEXT, starts_at TEXT, ends_at TEXT, status TEXT, plan_id TEXT, recurrence_type TEXT, recurrence_days TEXT, recurrence_until TEXT)',
     'CREATE TABLE IF NOT EXISTS occurrences (id TEXT PRIMARY KEY, event_id TEXT, team_id TEXT, starts_at TEXT, ends_at TEXT, status TEXT)',
     'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, occurrence_id TEXT, session_type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, version INTEGER NOT NULL DEFAULT 0, notes TEXT, challenge_definition_id TEXT, opponent TEXT)',
     'CREATE TABLE IF NOT EXISTS session_players (session_id TEXT NOT NULL, player_id TEXT NOT NULL, called_up INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session_id, player_id))',
@@ -58,10 +75,19 @@ class LocalDatabase {
     'CREATE TABLE IF NOT EXISTS outbox (mutation_id TEXT PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, base_version INTEGER, payload TEXT NOT NULL, client_recorded_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT \'pending\', error TEXT, created_at TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS conflicts (id TEXT PRIMARY KEY, entity_type TEXT, entity_id TEXT, base_version INTEGER, server_version INTEGER, client_payload TEXT, server_payload TEXT, created_at TEXT)',
     _challengeTable,
+    ..._planningTables,
   ];
 
   static const String _challengeTable =
       'CREATE TABLE IF NOT EXISTS challenge_definitions (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, fundamental TEXT, attempts INTEGER NOT NULL, protocol TEXT, unit TEXT, is_active INTEGER NOT NULL DEFAULT 1)';
+
+  /// Caché local del planificador: plantillas de plan, biblioteca de ejercicios y plan de cada sesión.
+  static const List<String> _planningTables = [
+    'CREATE TABLE IF NOT EXISTS plan_templates (id TEXT PRIMARY KEY, team_id TEXT, name TEXT NOT NULL, activity TEXT NOT NULL, description TEXT, target_minutes INTEGER, challenge_definition_id TEXT)',
+    'CREATE TABLE IF NOT EXISTS plan_template_items (id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, drill_id TEXT, name TEXT NOT NULL, description TEXT, duration_seconds INTEGER NOT NULL, rest_seconds INTEGER NOT NULL DEFAULT 0, sets INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS drills_cache (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, category TEXT NOT NULL, focus TEXT, duration_seconds INTEGER NOT NULL, rest_seconds INTEGER NOT NULL DEFAULT 0, sets INTEGER NOT NULL DEFAULT 1, repetitions TEXT, players_needed INTEGER)',
+    'CREATE TABLE IF NOT EXISTS session_plan_items (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, drill_id TEXT, name TEXT NOT NULL, description TEXT, duration_seconds INTEGER NOT NULL, rest_seconds INTEGER NOT NULL DEFAULT 0, sets INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL, status TEXT NOT NULL DEFAULT \'Pending\', started_at TEXT, completed_at TEXT, elapsed_seconds INTEGER)',
+  ];
 
   Future<void> close() => _db.close();
 
@@ -119,6 +145,10 @@ class LocalDatabase {
       'action_entries',
       'effort_entries',
       'challenge_definitions',
+      'plan_templates',
+      'plan_template_items',
+      'drills_cache',
+      'session_plan_items',
       'outbox',
       'conflicts',
     ]) {
@@ -164,6 +194,10 @@ class LocalDatabase {
     'starts_at': j['startsAt'],
     'ends_at': j['endsAt'],
     'status': j['status'],
+    'plan_id': j['planId'],
+    'recurrence_type': j['recurrenceType'],
+    'recurrence_days': j['recurrenceDays'],
+    'recurrence_until': j['recurrenceUntil'],
   });
 
   Future<void> upsertOccurrence(Map<String, dynamic> j) =>
@@ -772,7 +806,7 @@ class LocalDatabase {
     final rows = await _db.rawQuery(
       '''
       SELECT o.id, o.team_id, COALESCE(e.title, 'Evento') AS title, COALESCE(e.type, 'Event') AS type,
-             o.starts_at, o.ends_at, o.status
+             o.starts_at, o.ends_at, o.status, e.plan_id AS plan_id
       FROM occurrences o LEFT JOIN events e ON e.id = o.event_id
       WHERE o.team_id = ? AND o.starts_at >= ? AND o.starts_at <= ? AND o.status != 'Cancelled'
       ORDER BY o.starts_at ASC LIMIT ?
@@ -789,6 +823,7 @@ class LocalDatabase {
             startsAt: r['starts_at'] as String,
             endsAt: r['ends_at'] as String,
             status: r['status'] as String,
+            planId: r['plan_id'] as String?,
           ),
         )
         .toList();
@@ -907,7 +942,7 @@ class LocalDatabase {
     final rows = await _db.rawQuery(
       '''
       SELECT o.id, o.team_id, COALESCE(e.title, 'Evento') AS title, COALESCE(e.type, 'Event') AS type,
-             o.starts_at, o.ends_at, o.status
+             o.starts_at, o.ends_at, o.status, e.plan_id AS plan_id
       FROM occurrences o LEFT JOIN events e ON e.id = o.event_id
       WHERE o.starts_at >= ? AND o.status != 'Cancelled'
       ORDER BY o.starts_at ASC LIMIT ?
@@ -924,8 +959,219 @@ class LocalDatabase {
             startsAt: r['starts_at'] as String,
             endsAt: r['ends_at'] as String,
             status: r['status'] as String,
+            planId: r['plan_id'] as String?,
           ),
         )
         .toList();
+  }
+
+  // ------------------------------------------------------------------ planificador (caché local offline)
+
+  /// Guarda la última lista de plantillas de plan recibida del servidor (para usarlas sin conexión).
+  Future<void> replacePlanTemplates(
+    List<dynamic> plans,
+    List<dynamic> items,
+  ) async {
+    await _db.delete('plan_templates');
+    await _db.delete('plan_template_items');
+    for (final raw in plans) {
+      final p = Map<String, dynamic>.from(raw as Map);
+      await _db.insert('plan_templates', {
+        'id': p['id'],
+        'team_id': p['teamId'],
+        'name': p['name'] ?? '',
+        'activity': p['activity'] ?? 'Training',
+        'description': p['description'],
+        'target_minutes': p['targetMinutes'],
+        'challenge_definition_id': p['challengeDefinitionId'],
+      });
+    }
+    for (final raw in items) {
+      final i = Map<String, dynamic>.from(raw as Map);
+      await _db.insert('plan_template_items', {
+        'id': i['id'],
+        'plan_id': i['planId'],
+        'drill_id': i['drillId'],
+        'name': i['name'] ?? '',
+        'description': i['description'],
+        'duration_seconds': i['durationSeconds'] ?? 600,
+        'rest_seconds': i['restSeconds'] ?? 0,
+        'sets': i['sets'] ?? 1,
+        'sort_order': i['sortOrder'] ?? 0,
+      });
+    }
+  }
+
+  Future<List<TrainingPlanSummary>> planTemplates() async {
+    final rows = await _db.query('plan_templates', orderBy: 'activity, name');
+    final result = <TrainingPlanSummary>[];
+    for (final r in rows) {
+      final id = r['id'] as String;
+      final items = await planTemplateItems(id);
+      result.add(
+        TrainingPlanSummary(
+          id: id,
+          teamId: r['team_id'] as String?,
+          name: (r['name'] as String?) ?? '',
+          activity: (r['activity'] as String?) ?? 'Training',
+          description: r['description'] as String?,
+          targetMinutes: r['target_minutes'] as int?,
+          challengeDefinitionId: r['challenge_definition_id'] as String?,
+          totalSeconds: items.fold(0, (s, i) => s + i.totalSeconds),
+          itemCount: items.length,
+        ),
+      );
+    }
+    return result;
+  }
+
+  Future<List<PlanItem>> planTemplateItems(String planId) async {
+    final rows = await _db.query(
+      'plan_template_items',
+      where: 'plan_id = ?',
+      whereArgs: [planId],
+      orderBy: 'sort_order ASC',
+    );
+    return rows
+        .map(
+          (r) => PlanItem(
+            id: r['id'] as String,
+            drillId: r['drill_id'] as String?,
+            name: (r['name'] as String?) ?? '',
+            description: r['description'] as String?,
+            durationSeconds: (r['duration_seconds'] as int?) ?? 600,
+            restSeconds: (r['rest_seconds'] as int?) ?? 0,
+            sets: (r['sets'] as int?) ?? 1,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> replaceDrillsCache(List<dynamic> drills) async {
+    await _db.delete('drills_cache');
+    for (final raw in drills) {
+      final d = Map<String, dynamic>.from(raw as Map);
+      await _db.insert('drills_cache', {
+        'id': d['id'],
+        'name': d['name'] ?? '',
+        'description': d['description'],
+        'category': d['category'] ?? 'Tecnica',
+        'focus': d['focus'],
+        'duration_seconds': d['durationSeconds'] ?? 600,
+        'rest_seconds': d['restSeconds'] ?? 0,
+        'sets': d['sets'] ?? 1,
+        'repetitions': d['repetitions'],
+        'players_needed': d['playersNeeded'],
+      });
+    }
+  }
+
+  Future<List<DrillItem>> cachedDrills() async {
+    final rows = await _db.query('drills_cache', orderBy: 'category, name');
+    return rows
+        .map(
+          (r) => DrillItem(
+            id: r['id'] as String,
+            name: (r['name'] as String?) ?? '',
+            description: r['description'] as String?,
+            category: (r['category'] as String?) ?? 'Tecnica',
+            focus: r['focus'] as String?,
+            durationSeconds: (r['duration_seconds'] as int?) ?? 600,
+            restSeconds: (r['rest_seconds'] as int?) ?? 0,
+            sets: (r['sets'] as int?) ?? 1,
+            repetitions: r['repetitions'] as String?,
+            playersNeeded: r['players_needed'] as int?,
+          ),
+        )
+        .toList();
+  }
+
+  /// Reemplaza el plan local de una sesión (se usa al aplicar una plantilla o editar el plan).
+  Future<void> replaceSessionPlanItems(
+    String sessionId,
+    List<PlanItem> items,
+  ) async {
+    await _db.delete(
+      'session_plan_items',
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+    );
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      await _db.insert('session_plan_items', {
+        'id': item.id ?? _uuid.v4(),
+        'session_id': sessionId,
+        'drill_id': item.drillId,
+        'name': item.name,
+        'description': item.description,
+        'duration_seconds': item.durationSeconds,
+        'rest_seconds': item.restSeconds,
+        'sets': item.sets,
+        'sort_order': i,
+        'status': item.status,
+        'started_at': item.startedAt,
+        'completed_at': item.completedAt,
+        'elapsed_seconds': item.elapsedSeconds,
+      });
+    }
+  }
+
+  Future<List<PlanItem>> sessionPlanItems(String sessionId) async {
+    final rows = await _db.query(
+      'session_plan_items',
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+      orderBy: 'sort_order ASC',
+    );
+    return rows
+        .map(
+          (r) => PlanItem(
+            id: r['id'] as String,
+            drillId: r['drill_id'] as String?,
+            name: (r['name'] as String?) ?? '',
+            description: r['description'] as String?,
+            durationSeconds: (r['duration_seconds'] as int?) ?? 600,
+            restSeconds: (r['rest_seconds'] as int?) ?? 0,
+            sets: (r['sets'] as int?) ?? 1,
+            status: (r['status'] as String?) ?? 'Pending',
+            startedAt: r['started_at'] as String?,
+            completedAt: r['completed_at'] as String?,
+            elapsedSeconds: r['elapsed_seconds'] as int?,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> updateSessionPlanItemRun(
+    String itemId, {
+    required String status,
+    String? startedAt,
+    String? completedAt,
+    int? elapsedSeconds,
+  }) async {
+    await _db.update(
+      'session_plan_items',
+      {
+        'status': status,
+        'started_at': startedAt,
+        'completed_at': completedAt,
+        'elapsed_seconds': elapsedSeconds,
+      },
+      where: 'id = ?',
+      whereArgs: [itemId],
+    );
+  }
+
+  /// Franjas semanales activas del horario (eventos con repetición semanal).
+  Future<List<ScheduleSlot>> weeklyScheduleSlots({String? teamId}) async {
+    final rows = await _db.rawQuery('''
+      SELECT e.id, e.team_id, COALESCE(t.name, '') AS team_name, e.type, e.title, e.location,
+             e.starts_at, e.ends_at, e.recurrence_days, e.recurrence_until, e.plan_id
+      FROM events e LEFT JOIN teams t ON t.id = e.team_id
+      WHERE e.recurrence_type = 'Weekly' AND e.status = 'Active'
+        ${teamId == null ? '' : 'AND e.team_id = ?'}
+      ORDER BY e.starts_at ASC
+      ''', teamId == null ? const [] : [teamId]);
+    return rows.map(ScheduleSlot.fromLocalRow).toList();
   }
 }

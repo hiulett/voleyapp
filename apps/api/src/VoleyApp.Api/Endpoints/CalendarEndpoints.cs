@@ -17,7 +17,19 @@ public sealed record CreateEventRequest(
     DateTimeOffset EndsAt,
     string? RecurrenceType,
     int[]? RecurrenceDays,
-    DateOnly? RecurrenceUntil);
+    DateOnly? RecurrenceUntil,
+    Guid? PlanId = null);
+
+public sealed record UpdateEventRequest(
+    string Type,
+    string Title,
+    string? Location,
+    DateTimeOffset StartsAt,
+    DateTimeOffset EndsAt,
+    string? RecurrenceType,
+    int[]? RecurrenceDays,
+    DateOnly? RecurrenceUntil,
+    Guid? PlanId);
 
 public sealed record OccurrenceDto(
     Guid Id,
@@ -31,7 +43,8 @@ public sealed record OccurrenceDto(
     string Status,
     string? ChangeReason,
     Guid? SessionId,
-    long Version);
+    long Version,
+    Guid? PlanId = null);
 
 public sealed record RescheduleOccurrenceRequest(DateTimeOffset StartsAt, DateTimeOffset EndsAt, string Reason);
 
@@ -49,6 +62,8 @@ public static class CalendarEndpoints
     {
         app.MapGet("/api/v1/calendar", ListCalendar).WithTags("Calendar").RequireAuthorization();
         app.MapPost("/api/v1/events", CreateEvent).WithTags("Calendar").RequireAuthorization();
+        app.MapPatch("/api/v1/events/{id:guid}", UpdateEvent).WithTags("Calendar").RequireAuthorization();
+        app.MapDelete("/api/v1/events/{id:guid}", CancelEvent).WithTags("Calendar").RequireAuthorization();
         app.MapPost("/api/v1/occurrences/{id:guid}/cancel", CancelOccurrence).WithTags("Calendar").RequireAuthorization();
         app.MapPost("/api/v1/occurrences/{id:guid}/reschedule", RescheduleOccurrence).WithTags("Calendar").RequireAuthorization();
         app.MapGet("/api/v1/occurrences/{id:guid}/absence-notices", ListAbsenceNotices).WithTags("Calendar").RequireAuthorization();
@@ -103,7 +118,7 @@ public static class CalendarEndpoints
             orderby o.StartsAt
             select new OccurrenceDto(
                 o.Id, o.EventId, o.TeamId, e.Type.ToString(), e.Title, o.Location ?? e.Location,
-                o.StartsAt, o.EndsAt, o.Status.ToString(), o.ChangeReason, s != null ? s.Id : (Guid?)null, o.Version))
+                o.StartsAt, o.EndsAt, o.Status.ToString(), o.ChangeReason, s != null ? s.Id : (Guid?)null, o.Version, e.PlanId))
             .ToListAsync(ct);
 
         return Results.Ok(rows);
@@ -123,14 +138,19 @@ public static class CalendarEndpoints
 
         if (!Enum.TryParse<EventType>(req.Type, ignoreCase: true, out var eventType))
         {
-            throw new ApiException(400, "Tipo de evento inválido. Use Practice, Match o Event.");
+            throw new ApiException(400, "Tipo de evento inválido. Use Practice, Match, Event, Training, Individual o MeasurableChallenge.");
         }
 
         var recurrenceType = RecurrenceType.None;
         if (!string.IsNullOrWhiteSpace(req.RecurrenceType)
-            && !Enum.TryParse(req.RecurrenceType, ignoreCase: true, out recurrenceType))
+            && !Enum.TryParse<RecurrenceType>(req.RecurrenceType, ignoreCase: true, out recurrenceType))
         {
             throw new ApiException(400, "Tipo de repetición inválido. Use None o Weekly.");
+        }
+
+        if (req.PlanId is not null)
+        {
+            await ValidatePlanForTeamAsync(db, ac, req.PlanId.Value, req.TeamId, ct);
         }
 
         var now = clock.UtcNow;
@@ -141,7 +161,7 @@ public static class CalendarEndpoints
         {
             evt = Event.Create(
                 ac.AcademyId, req.TeamId, eventType, req.Title, req.Location,
-                req.StartsAt, req.EndsAt, recurrenceType, req.RecurrenceDays, req.RecurrenceUntil, ac.UserId, now);
+                req.StartsAt, req.EndsAt, recurrenceType, req.RecurrenceDays, req.RecurrenceUntil, ac.UserId, now, req.PlanId);
         }
         catch (ArgumentException ex)
         {
@@ -171,6 +191,128 @@ public static class CalendarEndpoints
             occurrenceCount = occurrences.Count,
             occurrences = occurrences.OrderBy(o => o.StartsAt).Select(o => new { o.Id, o.StartsAt, o.EndsAt })
         });
+    }
+
+    private static async Task ValidatePlanForTeamAsync(VoleyDbContext db, AcademyContext ac, Guid planId, Guid teamId, CancellationToken ct)
+    {
+        var plan = await db.TrainingPlans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == planId && p.IsActive && p.AcademyId == ac.AcademyId, ct)
+            ?? throw new ApiException(400, "El plan indicado no existe o está inactivo.");
+        if (plan.TeamId is not null && plan.TeamId != teamId)
+        {
+            throw new ApiException(400, "El plan indicado pertenece a otro equipo.");
+        }
+    }
+
+    private static async Task<Event> LoadEventForScheduleAsync(VoleyDbContext db, AcademyContext ac, Guid eventId, CancellationToken ct)
+    {
+        var evt = await db.Events.FirstOrDefaultAsync(e => e.Id == eventId && e.Status == EventStatus.Active, ct)
+            ?? throw new ApiException(404, "Evento no encontrado.");
+        if (!ac.IsAdmin && !(ac.IsCoach && await ac.IsStaffOfTeamAsync(evt.TeamId, ct)))
+        {
+            throw new ApiException(403, "Solo el administrador o el entrenador del equipo pueden editar el horario.");
+        }
+
+        return evt;
+    }
+
+    /// <summary>Edita un evento/horario: cancela las ocurrencias futuras programadas y genera las nuevas.</summary>
+    private static async Task<IResult> UpdateEvent(
+        Guid id,
+        UpdateEventRequest req,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var evt = await LoadEventForScheduleAsync(db, ac, id, ct);
+
+        if (!Enum.TryParse<EventType>(req.Type, ignoreCase: true, out var eventType))
+        {
+            throw new ApiException(400, "Tipo de evento inválido. Use Practice, Match, Event, Training, Individual o MeasurableChallenge.");
+        }
+
+        var recurrenceType = RecurrenceType.None;
+        if (!string.IsNullOrWhiteSpace(req.RecurrenceType)
+            && !Enum.TryParse<RecurrenceType>(req.RecurrenceType, ignoreCase: true, out recurrenceType))
+        {
+            throw new ApiException(400, "Tipo de repetición inválido. Use None o Weekly.");
+        }
+
+        if (req.PlanId is not null)
+        {
+            await ValidatePlanForTeamAsync(db, ac, req.PlanId.Value, evt.TeamId, ct);
+        }
+
+        var now = clock.UtcNow;
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(ac.AcademyTimezone);
+        try
+        {
+            evt.Update(eventType, req.Title, req.Location, req.StartsAt, req.EndsAt, recurrenceType, req.RecurrenceDays, req.RecurrenceUntil, req.PlanId, now);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ApiException(400, "Datos del evento inválidos.", ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiException(409, ex.Message);
+        }
+
+        var future = await db.EventOccurrences
+            .Where(o => o.EventId == evt.Id && o.Status == OccurrenceStatus.Scheduled && o.StartsAt >= now)
+            .ToListAsync(ct);
+        foreach (var occurrence in future)
+        {
+            occurrence.Cancel("Horario actualizado", now);
+        }
+
+        var created = BuildOccurrences(evt, tz, now).Where(o => o.StartsAt >= now).ToList();
+        db.EventOccurrences.AddRange(created);
+
+        await audit.LogAsync(
+            ac.AcademyId, ac.UserId, ac.MembershipId, "event.updated", "event", evt.Id.ToString(),
+            after: new { evt.Title, Type = eventType.ToString(), evt.StartsAt, evt.EndsAt, evt.PlanId, CancelledFuture = future.Count, NewOccurrences = created.Count },
+            ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
+        await db.SaveChangesAsync(ct);
+
+        return Results.Ok(new
+        {
+            id = evt.Id,
+            evt.TeamId,
+            type = eventType.ToString(),
+            evt.Title,
+            evt.StartsAt,
+            evt.EndsAt,
+            evt.PlanId,
+            recurrenceType = recurrenceType.ToString(),
+            occurrenceCount = created.Count
+        });
+    }
+
+    /// <summary>Quita una franja del horario: cancela el evento y sus ocurrencias futuras programadas.</summary>
+    private static async Task<IResult> CancelEvent(
+        Guid id,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var evt = await LoadEventForScheduleAsync(db, ac, id, ct);
+        var now = clock.UtcNow;
+        evt.Cancel(now);
+
+        var future = await db.EventOccurrences
+            .Where(o => o.EventId == evt.Id && o.Status == OccurrenceStatus.Scheduled && o.StartsAt >= now)
+            .ToListAsync(ct);
+        foreach (var occurrence in future)
+        {
+            occurrence.Cancel("Horario eliminado", now);
+        }
+
+        await audit.LogAsync(
+            ac.AcademyId, ac.UserId, ac.MembershipId, "event.cancelled", "event", evt.Id.ToString(),
+            after: new { evt.Title, CancelledFuture = future.Count },
+            ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
     }
 
     /// <summary>Genera la ocurrencia inicial y, si es semanal, las siguientes hasta el fin o el horizonte de 12 semanas.</summary>

@@ -7,16 +7,26 @@ import '../../../app/theme.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/models.dart';
+import '../../../core/models/planning_models.dart';
 import '../../../core/sync/sync_controller.dart';
 import '../../../core/utils/format.dart';
+import '../../planning/presentation/challenges_tab.dart';
+import '../../planning/presentation/planning_sync.dart';
 
-/// Hoja «Nueva sesión»: permite crear Práctica libre, Reto medible o Partido,
-/// opcionalmente vinculada a una ocurrencia del calendario. Se crea primero en la base local
-/// (funciona sin internet) y se encola su sincronización.
+/// Hoja «Nueva sesión»: crea Práctica libre, Reto medible o Partido, opcionalmente vinculada a una
+/// ocurrencia del calendario (de la que hereda tipo y plan sugerido) y con un plan de entrenamiento
+/// opcional (se copia a la sesión para ejecutarlo con el temporizador, incluso sin conexión).
 class NewSessionSheet extends ConsumerStatefulWidget {
-  const NewSessionSheet({super.key, required this.team});
+  const NewSessionSheet({
+    super.key,
+    required this.team,
+    this.initialOccurrence,
+  });
 
   final TeamRow team;
+
+  /// Ocurrencia del horario de hoy (si existe) que se preselecciona.
+  final OccurrenceRow? initialOccurrence;
 
   @override
   ConsumerState<NewSessionSheet> createState() => _NewSessionSheetState();
@@ -32,9 +42,11 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
   String _type = 'PracticeFree';
   String? _occurrenceId;
   String? _challengeId;
+  String? _planId;
   final _opponent = TextEditingController();
   List<OccurrenceRow> _occurrences = [];
   List<Map<String, dynamic>> _challenges = [];
+  List<TrainingPlanSummary> _plans = [];
   bool _loading = true;
   bool _loadingChallenges = false;
   String? _challengesError;
@@ -44,6 +56,11 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialOccurrence != null) {
+      _occurrenceId = widget.initialOccurrence!.id;
+      _type = sessionTypeForEventType(widget.initialOccurrence!.type);
+      _planId = widget.initialOccurrence!.planId;
+    }
     _load();
   }
 
@@ -54,12 +71,49 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
   }
 
   Future<void> _load() async {
-    final occ = await ref.read(localDbProvider).teamOccurrences(widget.team.id);
+    final db = ref.read(localDbProvider);
+    final occ = await db.teamOccurrences(widget.team.id);
+    var plans = await db.planTemplates();
+    if (plans.isEmpty) {
+      try {
+        plans = await refreshPlansCache(ref);
+      } catch (_) {
+        // Sin conexión se usa la caché local (puede estar vacía).
+      }
+    }
     if (!mounted) return;
     setState(() {
       _occurrences = occ;
+      _plans = plans;
       _loading = false;
     });
+    if (_type == 'MeasurableChallenge') unawaited(_loadChallenges());
+  }
+
+  void _applyOccurrence(String? id) {
+    setState(() {
+      _occurrenceId = id;
+      _error = null;
+      if (id == null) return;
+      OccurrenceRow? occ;
+      for (final o in _occurrences) {
+        if (o.id == id) {
+          occ = o;
+          break;
+        }
+      }
+      if (occ == null) return;
+      _type = sessionTypeForEventType(occ.type);
+      _planId =
+          occ.planId != null &&
+              _plans.any((p) => p.id == occ!.planId) &&
+              compatiblePlanActivities(
+                _type,
+              ).contains(_plans.firstWhere((p) => p.id == occ!.planId).activity)
+          ? occ.planId
+          : null;
+    });
+    if (_type == 'MeasurableChallenge') unawaited(_loadChallenges());
   }
 
   Future<void> _loadChallenges() async {
@@ -86,7 +140,6 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
       });
     } catch (e) {
       // Sin conexión: usa las definiciones que ya se hayan sincronizado antes.
-      // Si la base local fallara, se muestra el error sin dejar la hoja colgada.
       List<ChallengeDefRow> local;
       try {
         local = await db.challengeDefinitions();
@@ -114,9 +167,71 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
     }
   }
 
+  Future<void> _createChallenge() async {
+    final body = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const ChallengeFormSheet(),
+    );
+    if (body == null || !mounted) return;
+    try {
+      final created = await ref
+          .read(apiClientProvider)
+          .createChallengeDefinition(body);
+      final map = Map<String, dynamic>.from(created as Map);
+      await ref.read(localDbProvider).upsertChallengeDefinition(map);
+      if (!mounted) return;
+      setState(() {
+        _challenges = [..._challenges, map];
+        _challengeId = map['id'] as String?;
+        _challengesError = null;
+        _error = null;
+      });
+      unawaited(ref.read(syncControllerProvider.notifier).refreshAll());
+    } catch (e) {
+      if (mounted) setState(() => _error = ApiClient.messageOf(e));
+    }
+  }
+
+  /// Copia el plan elegido a la sesión local (offline) y luego intenta enviarlo al servidor.
+  Future<void> _applyPlanAndPush(String sessionId, String? planId) async {
+    try {
+      final controller = ref.read(syncControllerProvider.notifier);
+      await controller.refreshAll();
+      if (!mounted) return;
+      final db = ref.read(localDbProvider);
+      if (planId != null && (await db.sessionPlanItems(sessionId)).isEmpty) {
+        final template = await db.planTemplateItems(planId);
+        if (template.isNotEmpty) {
+          await db.replaceSessionPlanItems(
+            sessionId,
+            copyTemplateItems(template),
+          );
+        }
+      }
+      final items = await db.sessionPlanItems(sessionId);
+      if (items.isEmpty) return;
+      final raw = await ref.read(apiClientProvider).saveSessionPlan(sessionId, [
+        for (final i in items) i.toInputJson(),
+      ]);
+      final data = SessionPlanData.fromJson(raw);
+      // Solo se adoptan los ids del servidor si nadie ha empezado a ejecutar el plan.
+      final current = await db.sessionPlanItems(sessionId);
+      if (current.length == data.items.length &&
+          current.every((i) => i.isPending)) {
+        await db.replaceSessionPlanItems(sessionId, data.items);
+      }
+    } catch (_) {
+      // Sin conexión: el plan queda en el teléfono y se enviará al guardar desde el plan de la sesión.
+    }
+  }
+
   Future<void> _create() async {
     if (_type == 'MeasurableChallenge' && _challengeId == null) {
-      setState(() => _error = 'Elige el reto medible.');
+      setState(
+        () => _error = 'Elige el reto medible (o créalo con «Crear reto»).',
+      );
       return;
     }
 
@@ -147,8 +262,20 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
             : null,
         opponent: opponent.isEmpty ? null : opponent,
       );
+
+      // El plan se copia de la plantilla a la sesión (queda disponible sin conexión).
+      if (_planId != null) {
+        final template = await db.planTemplateItems(_planId!);
+        if (template.isNotEmpty) {
+          await db.replaceSessionPlanItems(
+            sessionId,
+            copyTemplateItems(template),
+          );
+        }
+      }
+
       await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
-      unawaited(ref.read(syncControllerProvider.notifier).refreshAll());
+      unawaited(_applyPlanAndPush(sessionId, _planId));
       if (mounted) Navigator.of(context).pop(sessionId);
     } catch (e) {
       if (mounted) {
@@ -190,6 +317,14 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
         setState(() {
           _type = value;
           _error = null;
+          // Si el plan elegido no es compatible con el nuevo tipo, se limpia.
+          if (_planId != null) {
+            final compatible = compatiblePlanActivities(value);
+            final plan = _plans.where((p) => p.id == _planId).toList();
+            if (plan.isEmpty || !compatible.contains(plan.first.activity)) {
+              _planId = null;
+            }
+          }
         });
         if (value == 'MeasurableChallenge') unawaited(_loadChallenges());
       },
@@ -204,6 +339,10 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
       letterSpacing: 1.4,
       color: AppColors.primary,
     );
+    final compatibleActivities = compatiblePlanActivities(_type);
+    final compatiblePlans = _plans
+        .where((p) => compatibleActivities.contains(p.activity))
+        .toList();
 
     return Padding(
       padding: EdgeInsets.only(
@@ -225,7 +364,7 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
               ),
               const SizedBox(height: 4),
               const Text(
-                'Puedes crear varias sesiones el mismo día: práctica libre, reto medible o partido.',
+                'Puedes crear varias sesiones el mismo día: práctica libre, reto medible o partido. Opcionalmente aplícale un plan de entrenamiento.',
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w500,
@@ -274,38 +413,125 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
                     ],
                   ),
                 if (_challenges.isNotEmpty)
-                  DropdownButtonFormField<String>(
-                    key: ValueKey(
-                      'challenge-$_challengeId-${_challenges.length}',
-                    ),
-                    initialValue: _challengeId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Reto',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: [
-                      for (final c in _challenges)
-                        DropdownMenuItem(
-                          value: c['id'] as String,
-                          child: Text(
-                            '${c['name']} · ${c['attempts']} intentos',
-                            overflow: TextOverflow.ellipsis,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey(
+                            'challenge-$_challengeId-${_challenges.length}',
+                          ),
+                          initialValue:
+                              _challenges.any((c) => c['id'] == _challengeId)
+                              ? _challengeId
+                              : null,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Reto medible',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: [
+                            for (final c in _challenges)
+                              DropdownMenuItem(
+                                value: c['id'] as String,
+                                child: Text(
+                                  '${c['name']} · ${c['attempts']} intentos',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (v) => setState(() => _challengeId = v),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Crear reto medible',
+                        onPressed: _createChallenge,
+                        icon: const Icon(Icons.add_circle_outline),
+                      ),
+                    ],
+                  )
+                else if (!_loadingChallenges && _challengesError == null)
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'No hay retos medibles en la academia.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: AppColors.inkSoft,
                           ),
                         ),
+                      ),
+                      TextButton.icon(
+                        onPressed: _createChallenge,
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Crear reto'),
+                      ),
                     ],
-                    onChanged: (v) => setState(() => _challengeId = v),
-                  ),
-                if (!_loadingChallenges &&
-                    _challengesError == null &&
-                    _challenges.isEmpty)
-                  const Text(
-                    'No hay retos definidos en la academia. Crea uno desde la administración para usar este tipo de sesión.',
-                    style: TextStyle(fontSize: 13, color: AppColors.inkSoft),
+                  )
+                else if (_challenges.isNotEmpty || _challengesError != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _createChallenge,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Crear reto'),
+                    ),
                   ),
               ],
               const SizedBox(height: 16),
-              const Text('EVENTO DEL CALENDARIO (OPCIONAL)', style: eyebrow),
+              const Text('PLAN DE ENTRENAMIENTO (OPCIONAL)', style: eyebrow),
+              const SizedBox(height: 8),
+              if (compatiblePlans.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  key: ValueKey(
+                    'plan-${_planId ?? ''}-${compatiblePlans.length}-$_type',
+                  ),
+                  initialValue: compatiblePlans.any((p) => p.id == _planId)
+                      ? _planId
+                      : '',
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Aplicar plan',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('Sin plan (puedes armarlo en la sesión)'),
+                    ),
+                    for (final p in compatiblePlans)
+                      DropdownMenuItem(
+                        value: p.id,
+                        child: Text(
+                          '${p.name} · ${p.itemCount} ejercicios · ${formatMinutesText(p.totalSeconds)}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setState(
+                    () => _planId = (v == null || v.isEmpty) ? null : v,
+                  ),
+                )
+              else
+                Text(
+                  'No hay planes de tipo «${planActivityLabel(compatibleActivities.first)}» todavía. Créalos en Planificación → Planes.',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.inkSoft,
+                  ),
+                ),
+              if (_planId != null) ...[
+                const SizedBox(height: 6),
+                const Text(
+                  'Los ejercicios del plan se copian a la sesión: podrás ejecutarlos con el temporizador (trabajo y descanso) aunque no haya conexión.',
+                  style: TextStyle(fontSize: 12.5, color: AppColors.inkSoft),
+                ),
+              ],
+              const SizedBox(height: 16),
+              const Text(
+                'EVENTO DEL CALENDARIO / HORARIO (OPCIONAL)',
+                style: eyebrow,
+              ),
               const SizedBox(height: 8),
               if (_loading)
                 const LinearProgressIndicator()
@@ -334,13 +560,12 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
                         ),
                       ),
                   ],
-                  onChanged: (v) => setState(
-                    () => _occurrenceId = (v == null || v.isEmpty) ? null : v,
-                  ),
+                  onChanged: (v) =>
+                      _applyOccurrence((v == null || v.isEmpty) ? null : v),
                 ),
               const SizedBox(height: 8),
               const Text(
-                'Al vincularlo, la sesión usa la fecha del evento y hereda los avisos de ausencia de los acudientes.',
+                'Al vincularlo a una franja del horario, la sesión hereda el tipo de actividad y el plan sugerido, y los avisos de ausencia de los acudientes.',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w500,

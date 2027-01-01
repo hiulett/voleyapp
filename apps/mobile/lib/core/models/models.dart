@@ -170,6 +170,7 @@ class OccurrenceRow {
     required this.startsAt,
     required this.endsAt,
     required this.status,
+    this.planId,
   });
 
   final String id;
@@ -179,6 +180,18 @@ class OccurrenceRow {
   final String startsAt;
   final String endsAt;
   final String status;
+
+  /// Plan sugerido en la franja del horario (si la ocurrencia viene de un evento con plan).
+  final String? planId;
+
+  String get typeLabel => switch (type) {
+    'Match' => 'Partido',
+    'MeasurableChallenge' => 'Reto medible',
+    'Training' => 'Entrenamiento',
+    'Individual' => 'Ejercicio individual',
+    'Practice' => 'Práctica libre',
+    _ => 'Evento',
+  };
 }
 
 class ActionRow {

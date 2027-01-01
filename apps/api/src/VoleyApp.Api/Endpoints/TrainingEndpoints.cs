@@ -31,6 +31,8 @@ public static class TrainingEndpoints
         var challenges = app.MapGroup("/api/v1/challenge-definitions").WithTags("Training").RequireAuthorization();
         challenges.MapGet("", ListChallenges);
         challenges.MapPost("", CreateChallenge);
+        challenges.MapPatch("/{id:guid}", UpdateChallenge);
+        challenges.MapDelete("/{id:guid}", DeactivateChallenge);
 
         var tests = app.MapGroup("/api/v1/physical-test-definitions").WithTags("Training").RequireAuthorization();
         tests.MapGet("", ListPhysicalTests);
@@ -94,6 +96,67 @@ public static class TrainingEndpoints
         db.ChallengeDefinitions.Add(definition);
         await db.SaveChangesAsync(ct);
         return Results.Created($"/api/v1/challenge-definitions/{definition.Id}", new ChallengeDefinitionDto(definition.Id, definition.Name, definition.Description, definition.Fundamental?.ToString(), definition.Attempts, definition.Protocol, definition.Unit, definition.IsActive));
+    }
+
+    private static Fundamental? ParseFundamental(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        if (!Enum.TryParse<Fundamental>(value, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+        {
+            throw new ApiException(400, "Fundamento inválido.");
+        }
+
+        return parsed;
+    }
+
+    private static ChallengeDefinitionDto ToChallengeDto(ChallengeDefinition c) =>
+        new(c.Id, c.Name, c.Description, c.Fundamental?.ToString(), c.Attempts, c.Protocol, c.Unit, c.IsActive);
+
+    private static async Task<IResult> UpdateChallenge(
+        Guid id,
+        CreateChallengeDefinitionRequest req,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        if (!ac.IsAdmin && !ac.IsCoach)
+        {
+            throw new ApiException(403, "Solo el administrador o el entrenador pueden editar retos.");
+        }
+
+        var existing = await db.ChallengeDefinitions.FirstOrDefaultAsync(c => c.Id == id && c.IsActive, ct)
+            ?? throw new ApiException(404, "Reto no encontrado.");
+        try
+        {
+            existing.Update(req.Name, req.Description, ParseFundamental(req.Fundamental), req.Attempts, req.Protocol, req.Unit, DateTimeOffset.UtcNow);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ApiException(400, "Datos del reto inválidos.", ex.Message);
+        }
+
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(ToChallengeDto(existing));
+    }
+
+    private static async Task<IResult> DeactivateChallenge(
+        Guid id,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        if (!ac.IsAdmin && !ac.IsCoach)
+        {
+            throw new ApiException(403, "Solo el administrador o el entrenador pueden desactivar retos.");
+        }
+
+        var existing = await db.ChallengeDefinitions.FirstOrDefaultAsync(c => c.Id == id && c.IsActive, ct)
+            ?? throw new ApiException(404, "Reto no encontrado.");
+        existing.Deactivate();
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> ListPhysicalTests(

@@ -232,30 +232,40 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
     await _reload();
   }
 
-  /// Resumen del plan de entrenamiento (se muestra en el botón si el servidor responde).
+  /// Resumen del plan de la sesión (desde la caché local: funciona sin conexión).
   Future<void> _loadPlanSummary() async {
-    try {
-      final raw = await ref
-          .read(apiClientProvider)
-          .sessionPlan(widget.sessionId);
-      final plan = SessionPlanData.fromJson(raw);
-      if (!mounted) return;
-      setState(() {
-        _planSummary = plan.items.isEmpty
-            ? null
-            : '${plan.items.length} ejercicios · ${plan.totalMinutes} min';
-      });
-    } catch (_) {
-      // Sin conexión o sin plan: el botón sigue disponible para abrir el planificador.
+    final db = ref.read(localDbProvider);
+    var items = await db.sessionPlanItems(widget.sessionId);
+    if (items.isEmpty) {
+      // Si otro dispositivo guardó el plan en el servidor, se trae y se cachea.
+      try {
+        final raw = await ref
+            .read(apiClientProvider)
+            .sessionPlan(widget.sessionId);
+        final plan = SessionPlanData.fromJson(raw);
+        if (plan.items.isNotEmpty) {
+          await db.replaceSessionPlanItems(widget.sessionId, plan.items);
+          items = await db.sessionPlanItems(widget.sessionId);
+        }
+      } catch (_) {}
     }
+    if (!mounted) return;
+    final done = items.where((i) => i.isDone).length;
+    final total = items.fold<int>(0, (s, i) => s + i.totalSeconds);
+    setState(() {
+      _planSummary = items.isEmpty
+          ? null
+          : '${items.length} ejercicios · ${formatMinutesText(total)}${done > 0 ? ' · $done/${items.length} hechos' : ''}';
+    });
   }
 
   Future<void> _openPlan() async {
-    await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
         builder: (_) => SessionPlanScreen(
           sessionId: widget.sessionId,
           teamName: _session?.teamName ?? '',
+          sessionType: _session?.sessionType ?? 'PracticeFree',
         ),
       ),
     );
