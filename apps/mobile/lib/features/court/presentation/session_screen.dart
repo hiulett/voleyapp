@@ -468,9 +468,9 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final totalPending = ref.watch(syncControllerProvider).pending;
     final eyebrow = isOpen
         ? (totalPending > 0
-              ? '${session.typeLabel.toUpperCase()} · $totalPending SIN ENVIAR'
-              : '${session.typeLabel.toUpperCase()} · EN CURSO')
-        : '${session.typeLabel.toUpperCase()} · CERRADA';
+              ? 'EN CURSO · $totalPending SIN ENVIAR'
+              : 'EN CURSO')
+        : 'CERRADA';
 
     return Scaffold(
       appBar: AppBar(

@@ -33,6 +33,10 @@ class ApiClient {
   /// Se invoca cuando el token de acceso se renueva automáticamente.
   void Function(String accessToken, String refreshToken)? onTokensUpdated;
 
+  /// Se invoca cuando el servidor rechaza el token de refresco (caducado o reutilizado):
+  /// la sesión debe cerrarse en el dispositivo sin borrar los cambios pendientes de sincronizar.
+  void Function()? onAuthExpired;
+
   void setSession({
     required String accessToken,
     required String refreshToken,
@@ -79,6 +83,8 @@ class ApiClient {
     },
   );
 
+  bool _refreshRejected = false;
+
   Future<Response<dynamic>> _run(
     Future<Response<dynamic>> Function() request,
   ) async {
@@ -89,8 +95,13 @@ class ApiClient {
       if (e.response?.statusCode == 401 &&
           _refreshToken != null &&
           !path.contains('/auth/')) {
+        _refreshRejected = false;
         if (await _refresh()) {
           return await request();
+        }
+        // El servidor rechazó el refresco (token revocado/reutilizado): hay que volver a entrar.
+        if (_refreshRejected) {
+          onAuthExpired?.call();
         }
       }
       rethrow;
@@ -108,6 +119,10 @@ class ApiClient {
       _refreshToken = data['refreshToken'] as String;
       onTokensUpdated?.call(_accessToken!, _refreshToken!);
       return true;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 400 || status == 401) _refreshRejected = true;
+      return false;
     } catch (_) {
       return false;
     }

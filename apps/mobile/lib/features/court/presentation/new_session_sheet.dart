@@ -86,7 +86,13 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
       });
     } catch (e) {
       // Sin conexión: usa las definiciones que ya se hayan sincronizado antes.
-      final local = await db.challengeDefinitions();
+      // Si la base local fallara, se muestra el error sin dejar la hoja colgada.
+      List<ChallengeDefRow> local;
+      try {
+        local = await db.challengeDefinitions();
+      } catch (_) {
+        local = const [];
+      }
       if (!mounted) return;
       setState(() {
         _loadingChallenges = false;

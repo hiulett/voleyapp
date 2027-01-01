@@ -564,8 +564,11 @@ class _SyncBanner extends StatelessWidget {
       background = const Color(0xFFFFF4E5);
       foreground = AppColors.warning;
       icon = Icons.cloud_off_outlined;
+      final error = sync.error!.toLowerCase();
+      final isNetwork =
+          error.contains('sin conexión') || error.contains('error de red');
       text =
-          'Sin conexión · ${sync.pending} cambio${sync.pending == 1 ? '' : 's'} pendiente${sync.pending == 1 ? '' : 's'}';
+          '${isNetwork ? 'Sin conexión' : 'No se pudo sincronizar'} · ${sync.pending} cambio${sync.pending == 1 ? '' : 's'} pendiente${sync.pending == 1 ? '' : 's'}';
     } else {
       background = AppColors.successTint;
       foreground = AppColors.success;
@@ -601,7 +604,12 @@ class _SyncBanner extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
-                      'Los cambios quedan guardados en el teléfono y se enviarán al recuperar la conexión.',
+                      (sync.error!.toLowerCase().contains('sin conexión') ||
+                              sync.error!.toLowerCase().contains(
+                                'error de red',
+                              ))
+                          ? 'Los cambios quedan guardados en el teléfono y se enviarán al recuperar la conexión.'
+                          : sync.error!,
                       style: TextStyle(color: foreground, fontSize: 13),
                     ),
                   ),

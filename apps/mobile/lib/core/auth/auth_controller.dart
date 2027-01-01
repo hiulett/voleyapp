@@ -61,6 +61,22 @@ class AuthController extends StateNotifier<AuthState> {
   AuthController(this._ref)
     : super(const AuthState(status: AuthStatus.restoring)) {
     _api.onTokensUpdated = _handleTokenRefresh;
+    _api.onAuthExpired = _handleAuthExpired;
+  }
+
+  /// El servidor rechazó el refresco de sesión: se pide iniciar sesión de nuevo SIN borrar
+  /// la base local, para no perder los cambios pendientes de sincronizar.
+  void _handleAuthExpired() {
+    if (state.status != AuthStatus.authenticated) return;
+    _api.clear();
+    unawaited(_storage.delete(key: _sessionKey));
+    unawaited(_storage.delete(key: _academyKey));
+    state = const AuthState(
+      status: AuthStatus.unauthenticated,
+      error:
+          'Tu sesión expiró. Inicia sesión de nuevo; tus cambios pendientes siguen guardados en el teléfono.',
+    );
+    _ref.read(syncControllerProvider.notifier).reset();
   }
 
   final Ref _ref;
