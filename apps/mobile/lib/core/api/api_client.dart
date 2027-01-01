@@ -85,9 +85,15 @@ class ApiClient {
 
   bool _refreshRejected = false;
 
+  /// Renovación en curso: varias peticiones simultáneas (sync, avisos en tiempo real, pantallas)
+  /// pueden recibir 401 a la vez; todas esperan la MISMA renovación para no reutilizar el token
+  /// de refresco (el servidor lo rota y detecta reutilización).
+  Future<bool>? _refreshing;
+
   Future<Response<dynamic>> _run(
     Future<Response<dynamic>> Function() request,
   ) async {
+    final tokenUsed = _accessToken;
     try {
       return await request();
     } on DioException catch (e) {
@@ -95,8 +101,12 @@ class ApiClient {
       if (e.response?.statusCode == 401 &&
           _refreshToken != null &&
           !path.contains('/auth/')) {
+        // Otra petición ya renovó el token mientras esta viajaba: solo reintenta.
+        if (_accessToken != null && _accessToken != tokenUsed) {
+          return await request();
+        }
         _refreshRejected = false;
-        if (await _refresh()) {
+        if (await _refreshOnce()) {
           return await request();
         }
         // El servidor rechazó el refresco (token revocado/reutilizado): hay que volver a entrar.
@@ -105,6 +115,18 @@ class ApiClient {
         }
       }
       rethrow;
+    }
+  }
+
+  Future<bool> _refreshOnce() async {
+    final inFlight = _refreshing;
+    if (inFlight != null) return inFlight;
+    final future = _refresh();
+    _refreshing = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_refreshing, future)) _refreshing = null;
     }
   }
 
