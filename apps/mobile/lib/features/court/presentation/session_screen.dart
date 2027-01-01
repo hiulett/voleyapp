@@ -24,8 +24,23 @@ IconData _fundamentalIcon(String code) => switch (code) {
   _ => Icons.circle_outlined,
 };
 
-/// Anotación en cancha: asistencia, acciones en ≤ 2 toques (fundamento → resultado) con deshacer,
-/// y estadísticas en vivo. Todo se escribe primero en la base local cifrada y se sincroniza después.
+FundamentalOption? _fundamentalOrNull(String code) {
+  for (final f in fundamentalCatalog) {
+    if (f.fundamental == code) return f;
+  }
+  return null;
+}
+
+/// Panel de cancha rápida.
+///
+/// Dos modos de anotación:
+/// - **Por jugadora**: se elige la jugadora en la tira fija de abajo, se toca el fundamento
+///   (queda activo) y luego el resultado. Si repite fundamento es **1 toque** por acción.
+/// - **Por jugada**: se toca primero el resultado y luego la jugadora en la tira fija: **2 toques**
+///   siempre, aunque la protagonista cambie en cada jugada.
+///
+/// Todo se escribe primero en la base local cifrada y se sincroniza después; mientras la sesión
+/// está abierta se hace un pull automático cada 10 s para ver lo que anotan otras personas.
 class SessionScreen extends ConsumerStatefulWidget {
   const SessionScreen({super.key, required this.sessionId});
 
@@ -40,13 +55,39 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   List<PlayerRow> _players = [];
   Map<String, AttendanceRow> _attendance = {};
   List<ActionRow> _actions = [];
+  ChallengeDefRow? _challenge;
   String? _selectedPlayerId;
+  String _activeFundamental = fundamentalCatalog.first.fundamental;
+  bool _fundamentalTouched = false;
+  String _mode = 'player';
+  ({FundamentalOption fundamental, OutcomeOption outcome})? _pending;
   bool _loading = true;
+  bool _reopening = false;
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     _reload();
+    // Auto-pull: mientras la sesión está abierta, trae lo que anotaron otras personas.
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _autoPull());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _autoPull() async {
+    if (!mounted || _loading) return;
+    final session = _session;
+    if (session == null || !session.isOpen) return;
+    final sync = ref.read(syncControllerProvider);
+    if (sync.syncing) return;
+    await ref.read(syncControllerProvider.notifier).refreshAll();
+    if (!mounted) return;
+    await _reload();
   }
 
   Future<void> _reload() async {
@@ -58,13 +99,25 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     }
     final attendance = await db.attendanceMap(widget.sessionId);
     final actions = await db.actions(widget.sessionId);
+    ChallengeDefRow? challenge;
+    if (session?.challengeDefinitionId != null) {
+      challenge = await db.challengeDefinitionById(
+        session!.challengeDefinitionId!,
+      );
+    }
     if (!mounted) return;
     setState(() {
       _session = session;
       _players = players;
       _attendance = attendance;
       _actions = actions;
+      _challenge = challenge;
       _loading = false;
+      if (!_fundamentalTouched &&
+          challenge?.fundamental != null &&
+          _fundamentalOrNull(challenge!.fundamental!) != null) {
+        _activeFundamental = challenge.fundamental!;
+      }
       if (_selectedPlayerId == null ||
           !players.any((p) => p.id == _selectedPlayerId)) {
         _selectedPlayerId = players.isEmpty ? null : players.first.id;
@@ -88,7 +141,30 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     return null;
   }
 
-  Future<void> _setAttendance(PlayerRow player, String status) async {
+  FundamentalOption get _activeFundamentalOption =>
+      _fundamentalOrNull(_activeFundamental) ?? fundamentalCatalog.first;
+
+  List<ActionRow> get _activeActions =>
+      _actions.where((a) => !a.isVoided).toList();
+
+  int _actionCountFor(String playerId) =>
+      _activeActions.where((a) => a.playerId == playerId).length;
+
+  /// Intentos del reto medible consumidos por la jugadora (mismo criterio que el servidor:
+  /// todas las acciones activas de la jugadora en la sesión).
+  int _challengeDoneFor(String playerId) => _actionCountFor(playerId);
+
+  bool _challengeCompleteFor(String playerId) {
+    final challenge = _challenge;
+    final session = _session;
+    if (session?.sessionType != 'MeasurableChallenge' || challenge == null) {
+      return false;
+    }
+    return challenge.attempts > 0 &&
+        _challengeDoneFor(playerId) >= challenge.attempts;
+  }
+
+  Future<void> _saveAttendanceOnly(PlayerRow player, String status) async {
     final db = ref.read(localDbProvider);
     final existing = _attendance[player.id];
     if (existing == null) {
@@ -133,7 +209,21 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         baseVersion: existing.version > 0 ? existing.version : null,
       );
     }
+  }
 
+  Future<void> _setAttendance(PlayerRow player, String status) async {
+    await _saveAttendanceOnly(player, status);
+    HapticFeedback.selectionClick();
+    await _reload();
+    await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
+    _triggerSync();
+  }
+
+  Future<void> _markAllPresent() async {
+    for (final player in _players) {
+      if (_attendance[player.id]?.status == 'Present') continue;
+      await _saveAttendanceOnly(player, 'Present');
+    }
     HapticFeedback.selectionClick();
     await _reload();
     await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
@@ -150,9 +240,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
     await showModalBottomSheet<void>(
       context: context,
+      showDragHandle: true,
       builder: (sheetContext) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -186,80 +277,20 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     );
   }
 
-  Future<void> _chooseOutcome(
-    PlayerRow player,
-    FundamentalOption fundamental,
-  ) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '${fundamental.label} · ${player.shortName}',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 4),
-              const Text('Toca el resultado para registrarlo.'),
-              const SizedBox(height: 12),
-              for (final outcome in fundamental.outcomes)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(60),
-                    ),
-                    onPressed: () {
-                      Navigator.of(sheetContext).pop();
-                      _recordAction(player, fundamental, outcome);
-                    },
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: AppColors.onPrimary.withValues(alpha: 0.2),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Text(
-                            '${outcome.rating}',
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            outcome.label,
-                            style: const TextStyle(fontSize: 18),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Future<void> _recordAction(
     PlayerRow player,
     FundamentalOption fundamental,
     OutcomeOption outcome,
   ) async {
+    if (_challengeCompleteFor(player.id)) {
+      final attempts = _challenge?.attempts ?? 0;
+      setState(() => _pending = null);
+      _showMessage(
+        '${player.shortName} ya completó los $attempts intentos del reto.',
+      );
+      return;
+    }
+
     final db = ref.read(localDbProvider);
     final actionId = _uuid.v4();
     final now = DateTime.now().toUtc().toIso8601String();
@@ -289,33 +320,32 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     );
 
     HapticFeedback.mediumImpact();
+    setState(() {
+      _pending = null;
+      _selectedPlayerId = player.id;
+      _activeFundamental = fundamental.fundamental;
+    });
     await _reload();
     await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
+    _triggerSync();
+  }
 
+  Future<void> _undoAction(ActionRow action) async {
+    final db = ref.read(localDbProvider);
+    await db.voidActionLocal(action.id);
+    HapticFeedback.selectionClick();
+    await _reload();
+    await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
+    _triggerSync();
+  }
+
+  void _showMessage(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 6),
-          content: Text(
-            '${fundamental.label} · ${outcome.label} — ${player.shortName}',
-          ),
-          action: SnackBarAction(
-            label: 'Deshacer',
-            onPressed: () => _undoAction(actionId, player),
-          ),
-        ),
+        SnackBar(duration: const Duration(seconds: 3), content: Text(text)),
       );
-    _triggerSync();
-  }
-
-  Future<void> _undoAction(String actionId, PlayerRow player) async {
-    final db = ref.read(localDbProvider);
-    await db.voidActionLocal(actionId);
-    await _reload();
-    await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
-    _triggerSync();
   }
 
   Future<void> _confirmClose(SessionRow session) async {
@@ -352,6 +382,68 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     );
   }
 
+  Future<void> _reopen(SessionRow session) async {
+    setState(() => _reopening = true);
+    await ref.read(localDbProvider).reopenLocalSession(session);
+    await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
+    _triggerSync();
+    if (!mounted) return;
+    setState(() => _reopening = false);
+    await _reload();
+  }
+
+  Future<void> _openSummary() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SummaryScreen(sessionId: widget.sessionId),
+      ),
+    );
+    await _reload();
+  }
+
+  // ------------------------------------------------------------------ interacción de anotación
+
+  void _onPlayerTap(PlayerRow player) {
+    HapticFeedback.selectionClick();
+    final pending = _pending;
+    if (_mode == 'play' && pending != null) {
+      // Modo «Por jugada»: el resultado ya está elegido, este toque registra la acción.
+      _recordAction(player, pending.fundamental, pending.outcome);
+      return;
+    }
+    setState(() => _selectedPlayerId = player.id);
+  }
+
+  void _onFundamentalTap(String code) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _activeFundamental = code;
+      _fundamentalTouched = true;
+      // Si estaba esperando jugadora con otro fundamento, se cancela para no anotar algo distinto.
+      if (_pending != null && _pending!.fundamental.fundamental != code) {
+        _pending = null;
+      }
+    });
+  }
+
+  void _onOutcomeTap(FundamentalOption fundamental, OutcomeOption outcome) {
+    if (_mode == 'play') {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _pending = (fundamental: fundamental, outcome: outcome);
+      });
+      return;
+    }
+    final selected = _playerById(_selectedPlayerId);
+    if (selected == null) {
+      _showMessage('Primero elige una jugadora en la tira de abajo.');
+      return;
+    }
+    _recordAction(selected, fundamental, outcome);
+  }
+
+  // ------------------------------------------------------------------ construcción de la UI
+
   @override
   Widget build(BuildContext context) {
     final session = _session;
@@ -366,10 +458,19 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       );
     }
 
+    ref.listen<SyncState>(syncControllerProvider, (previous, next) {
+      if (previous?.syncing == true && !next.syncing) {
+        _reload();
+      }
+    });
+
     final isOpen = session.isOpen;
-    final selected = _playerById(_selectedPlayerId);
-    final activeActions = _actions.where((a) => !a.isVoided).toList();
     final totalPending = ref.watch(syncControllerProvider).pending;
+    final eyebrow = isOpen
+        ? (totalPending > 0
+              ? '${session.typeLabel.toUpperCase()} · $totalPending SIN ENVIAR'
+              : '${session.typeLabel.toUpperCase()} · EN CURSO')
+        : '${session.typeLabel.toUpperCase()} · CERRADA';
 
     return Scaffold(
       appBar: AppBar(
@@ -377,7 +478,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              isOpen ? (totalPending > 0 ? 'EN CURSO · $totalPending PENDIENTES' : 'EN CURSO') : 'SESIÓN CERRADA',
+              eyebrow,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -390,6 +491,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
             ),
             Text(
               session.teamName.isEmpty ? 'Sesión' : session.teamName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontFamily: kDisplayFont,
                 fontSize: 27,
@@ -419,139 +522,652 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
             ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (!isOpen)
-            Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.navyTint,
-                borderRadius: BorderRadius.circular(12),
+      body: isOpen ? _buildOpenBody(session) : _buildClosedBody(session),
+    );
+  }
+
+  Widget _buildClosedBody(SessionRow session) {
+    final membership = ref.watch(authControllerProvider).membership;
+    final canReopen =
+        membership != null &&
+        (membership.isAdmin || membership.roles.contains('Coach'));
+    final active = _activeActions;
+    final playersWithActions = active.map((a) => a.playerId).toSet().length;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppColors.navyTint,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.lock_outline, color: AppColors.ink),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'La sesión está cerrada: puedes consultar el resumen, pero no anotar nuevas acciones.',
+                ),
               ),
-              child: const Row(
-                children: [
-                  Icon(Icons.lock_outline, color: AppColors.ink),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'La sesión está cerrada: puedes consultar el resumen, pero no anotar nuevas acciones.',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          _SectionCard(
-            title: 'Asistencia',
-            subtitle:
-                'Toca una jugadora para marcarla (presente, tarde, ausente o con excusa).',
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final player in _players) _attendanceChip(player, isOpen),
-              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Text(
+              '${active.length} acciones anotadas · $playersWithActions jugadoras con registro',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
             ),
           ),
-          const SizedBox(height: 12),
-          _SectionCard(
-            title: '¿Quién anota?',
-            subtitle: selected == null
-                ? 'Elige una jugadora para anotar acciones.'
-                : 'Jugadora seleccionada: ${selected.fullName}',
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [for (final player in _players) _playerChip(player)],
-            ),
-          ),
-          const SizedBox(height: 12),
-          _SectionCard(
-            title: 'Anotar acción',
-            subtitle: selected == null
-                ? 'Primero elige una jugadora.'
-                : 'Toque 1: fundamento · Toque 2: resultado · ${selected.shortName}',
-            child: GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 2.05,
-              children: [
-                for (final fundamental in fundamentalCatalog)
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(72),
-                      backgroundColor: AppColors.canvas,
-                      foregroundColor: AppColors.ink,
-                      side: const BorderSide(color: AppColors.ink, width: 2),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                    ),
-                    onPressed: (isOpen && selected != null)
-                        ? () => _chooseOutcome(selected, fundamental)
-                        : null,
-                    child: Row(
-                      children: [
-                        Icon(
-                          _fundamentalIcon(fundamental.fundamental),
-                          size: 25,
-                          color: (isOpen && selected != null)
-                              ? AppColors.primary
-                              : AppColors.inkSoft,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              fundamental.label,
-                              maxLines: 1,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          _LiveStatsCard(
-            player: selected,
-            actions: selected == null
-                ? const []
-                : activeActions
-                      .where((a) => a.playerId == selected.id)
-                      .toList(),
-          ),
-          const SizedBox(height: 12),
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+          onPressed: _openSummary,
+          icon: const Icon(Icons.summarize_outlined),
+          label: const Text('Ver resumen de la sesión'),
+        ),
+        if (canReopen) ...[
+          const SizedBox(height: 10),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(56),
             ),
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => SummaryScreen(sessionId: widget.sessionId),
-                ),
-              );
-              await _reload();
-            },
-            icon: const Icon(Icons.summarize_outlined),
-            label: const Text('Ver resumen de la sesión'),
+            onPressed: _reopening ? null : () => _reopen(session),
+            icon: const Icon(Icons.lock_open_outlined),
+            label: Text(
+              _reopening ? 'Reabriendo…' : 'Reabrir sesión para corregir',
+            ),
           ),
-          const SizedBox(height: 24),
         ],
+      ],
+    );
+  }
+
+  Widget _buildOpenBody(SessionRow session) {
+    final active = _activeActions;
+    final ActionRow? lastAction = active.isEmpty ? null : active.last;
+    final multiplePlayersWithActions =
+        active.map((a) => a.playerId).toSet().length > 1;
+
+    return SafeArea(
+      top: false,
+      child: Column(
+        children: [
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              children: [
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(
+                      value: 'player',
+                      label: Text('Por jugadora'),
+                      icon: Icon(Icons.person_outline),
+                    ),
+                    ButtonSegment(
+                      value: 'play',
+                      label: Text('Por jugada'),
+                      icon: Icon(Icons.bolt),
+                    ),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: (value) {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _mode = value.first;
+                      _pending = null;
+                    });
+                  },
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _mode == 'player'
+                      ? 'Elige la jugadora en la tira de abajo y toca el resultado. Si repite el mismo fundamento es 1 toque.'
+                      : 'Toca el resultado y luego la jugadora en la tira de abajo: 2 toques por jugada, cambie quien cambie.',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.inkSoft,
+                  ),
+                ),
+                if (_challenge != null) ...[
+                  const SizedBox(height: 10),
+                  _challengeCard(),
+                ],
+                const SizedBox(height: 12),
+                _fundamentalsGrid(),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Resultado de ${_activeFundamentalOption.label}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.inkSoft,
+                        ),
+                      ),
+                    ),
+                    if (_mode == 'player' && _selectedPlayerId != null)
+                      Text(
+                        'Jugadora: ${_playerById(_selectedPlayerId)?.shortName ?? ''}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                _outcomesGrid(),
+                if (lastAction != null) ...[
+                  const SizedBox(height: 12),
+                  _UndoBar(
+                    action: lastAction,
+                    playerName:
+                        _playerById(lastAction.playerId)?.shortName ?? '',
+                    onUndo: () => _undoAction(lastAction),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                _attendanceTile(),
+                const SizedBox(height: 8),
+                _statsTile(),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(56),
+                  ),
+                  onPressed: _openSummary,
+                  icon: const Icon(Icons.summarize_outlined),
+                  label: const Text('Ver resumen de la sesión'),
+                ),
+                if (multiplePlayersWithActions) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Las acciones de otras personas se descargan solas cada 10 segundos.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.inkSoft,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+              ],
+            ),
+          ),
+          _playerStrip(),
+        ],
+      ),
+    );
+  }
+
+  Widget _challengeCard() {
+    final challenge = _challenge!;
+    final selected = _playerById(_selectedPlayerId);
+    final done = selected == null ? 0 : _challengeDoneFor(selected.id);
+    final complete = done >= challenge.attempts && challenge.attempts > 0;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: complete ? AppColors.successTint : AppColors.primaryTint,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: complete ? AppColors.success : AppColors.primary,
+          width: 1.5,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            complete ? Icons.check_circle_outline : Icons.timer_outlined,
+            color: complete ? AppColors.success : AppColors.primary,
+            size: 28,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'RETO · ${challenge.name.toUpperCase()}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.2,
+                    color: complete ? AppColors.success : AppColors.primary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  selected == null
+                      ? '${challenge.attempts} intentos'
+                      : '${selected.shortName} · $done / ${challenge.attempts} intentos${complete ? ' · completado' : ''}',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.ink,
+                  ),
+                ),
+                if (challenge.fundamental != null)
+                  Text(
+                    'Fundamento: ${_fundamentalOrNull(challenge.fundamental!)?.label ?? challenge.fundamental}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.inkSoft,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fundamentalsGrid() {
+    final isOpen = _session?.isOpen ?? false;
+    return GridView.count(
+      crossAxisCount: 3,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 8,
+      crossAxisSpacing: 8,
+      childAspectRatio: 2.15,
+      children: [
+        for (final fundamental in fundamentalCatalog)
+          _fundamentalButton(fundamental, isOpen),
+      ],
+    );
+  }
+
+  Widget _fundamentalButton(FundamentalOption fundamental, bool isOpen) {
+    final selected = fundamental.fundamental == _activeFundamental;
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size.fromHeight(48),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        backgroundColor: selected ? AppColors.ink : AppColors.canvas,
+        foregroundColor: selected ? AppColors.canvas : AppColors.ink,
+        side: BorderSide(
+          color: selected ? AppColors.ink : AppColors.hairline,
+          width: selected ? 2 : 1.5,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      onPressed: isOpen
+          ? () => _onFundamentalTap(fundamental.fundamental)
+          : null,
+      child: Row(
+        children: [
+          Icon(
+            _fundamentalIcon(fundamental.fundamental),
+            size: 21,
+            color: selected ? AppColors.primaryTint : AppColors.primary,
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                fundamental.label,
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _outcomesGrid() {
+    final fundamental = _activeFundamentalOption;
+    final isOpen = _session?.isOpen ?? false;
+    final selected = _playerById(_selectedPlayerId);
+    final blockedByChallenge =
+        _mode == 'player' &&
+        selected != null &&
+        _challengeCompleteFor(selected.id);
+    final enabledBase = isOpen && !blockedByChallenge;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (blockedByChallenge)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              '${selected.shortName} ya completó los ${_challenge?.attempts ?? 0} intentos del reto. Elige otra jugadora.',
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.success,
+              ),
+            ),
+          ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const spacing = 10.0;
+            final width = (constraints.maxWidth - spacing) / 2;
+            return Wrap(
+              spacing: spacing,
+              runSpacing: spacing,
+              children: [
+                for (final outcome in fundamental.outcomes)
+                  SizedBox(
+                    width: width,
+                    child: _outcomeButton(
+                      fundamental,
+                      outcome,
+                      enabled: enabledBase,
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _outcomeButton(
+    FundamentalOption fundamental,
+    OutcomeOption outcome, {
+    required bool enabled,
+  }) {
+    final isBest = outcome.rating == fundamental.outcomes.first.rating;
+    final isNegative =
+        outcome.rating == 0 && fundamental.fundamental != 'Defense';
+    final Color background;
+    final Color foreground;
+    final Color border;
+    if (isBest) {
+      background = AppColors.primary;
+      foreground = AppColors.onPrimary;
+      border = AppColors.primary;
+    } else if (isNegative) {
+      background = AppColors.danger;
+      foreground = AppColors.onPrimary;
+      border = AppColors.danger;
+    } else {
+      background = AppColors.canvas;
+      foreground = AppColors.ink;
+      border = AppColors.ink;
+    }
+
+    return Opacity(
+      opacity: enabled ? 1 : 0.38,
+      child: SizedBox(
+        height: 62,
+        child: FilledButton(
+          style:
+              FilledButton.styleFrom(
+                backgroundColor: background,
+                foregroundColor: foreground,
+                disabledBackgroundColor: background,
+                disabledForegroundColor: foreground,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ).copyWith(
+                side: WidgetStatePropertyAll(
+                  BorderSide(color: border, width: 2),
+                ),
+              ),
+          onPressed: enabled ? () => _onOutcomeTap(fundamental, outcome) : null,
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: foreground.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  '${outcome.rating}',
+                  style: TextStyle(
+                    fontFamily: kDisplayFont,
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                    height: 1,
+                    color: foreground,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  outcome.label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    height: 1.05,
+                    color: foreground,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _playerStrip() {
+    final pending = _pending;
+    return Container(
+      decoration: BoxDecoration(
+        color: pending != null ? AppColors.primaryTint : AppColors.canvas,
+        border: const Border(top: BorderSide(color: AppColors.hairline)),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  pending != null
+                      ? '¿Quién hizo ${pending.fundamental.label} · ${pending.outcome.label}?'
+                      : (_mode == 'play'
+                            ? 'Jugadoras · toca una para anotar la jugada'
+                            : 'Jugadoras · toca para elegir'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: pending != null
+                        ? AppColors.primary
+                        : AppColors.inkSoft,
+                  ),
+                ),
+              ),
+              if (pending != null)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    foregroundColor: AppColors.primary,
+                  ),
+                  onPressed: () => setState(() => _pending = null),
+                  child: const Text('Cancelar'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 64,
+            child: _players.isEmpty
+                ? const Center(
+                    child: Text(
+                      'No hay jugadoras convocadas en esta sesión.',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  )
+                : ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _players.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) =>
+                        _stripChip(_players[index]),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stripChip(PlayerRow player) {
+    final selected = player.id == _selectedPlayerId;
+    final count = _actionCountFor(player.id);
+    final complete = _challengeCompleteFor(player.id);
+    final Color foreground = selected ? AppColors.canvas : AppColors.ink;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => _onPlayerTap(player),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.ink : AppColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected ? AppColors.ink : AppColors.hairline,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _JerseyBadge(player.jerseyNumber, inverted: selected),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  player.shortName,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: foreground,
+                  ),
+                ),
+                Text(
+                  complete ? 'Reto completo' : '$count acc.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: complete
+                        ? (selected ? AppColors.successTint : AppColors.success)
+                        : (selected
+                              ? AppColors.canvas.withValues(alpha: 0.8)
+                              : AppColors.inkSoft),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _attendanceTile() {
+    final present = _players
+        .where((p) => _attendance[p.id]?.status == 'Present')
+        .length;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ExpansionTile(
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        leading: const Icon(
+          Icons.how_to_reg_outlined,
+          color: AppColors.primary,
+        ),
+        title: Text(
+          'Asistencia · $present de ${_players.length} presentes',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
+        subtitle: const Text(
+          'Aparte del panel para no estorbar al anotar.',
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+        ),
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
+              onPressed: _markAllPresent,
+              icon: const Icon(Icons.done_all),
+              label: const Text('Marcar todas presentes'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final player in _players) _attendanceChip(player, true),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statsTile() {
+    final selected = _playerById(_selectedPlayerId);
+    final actions = selected == null
+        ? <ActionRow>[]
+        : _activeActions.where((a) => a.playerId == selected.id).toList();
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ExpansionTile(
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        leading: const Icon(Icons.insights_outlined, color: AppColors.primary),
+        title: Text(
+          selected == null
+              ? 'Estadísticas en vivo'
+              : 'Estadísticas en vivo · ${selected.shortName}',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
+        subtitle: Text(
+          '${actions.length} acciones de ${selected?.shortName ?? 'la jugadora'}',
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+        ),
+        children: [_LiveStats(actions: actions)],
       ),
     );
   }
@@ -623,38 +1239,63 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       ),
     );
   }
+}
 
-  Widget _playerChip(PlayerRow player) {
-    final selected = player.id == _selectedPlayerId;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () => setState(() => _selectedPlayerId = player.id),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 54),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.ink : AppColors.canvas,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected ? AppColors.ink : AppColors.hairline,
-            width: selected ? 2 : 1,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _JerseyBadge(player.jerseyNumber, inverted: selected),
-            const SizedBox(width: 8),
-            Text(
-              player.shortName,
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 16,
-                color: selected ? AppColors.canvas : AppColors.ink,
+class _UndoBar extends StatelessWidget {
+  const _UndoBar({
+    required this.action,
+    required this.playerName,
+    required this.onUndo,
+  });
+
+  final ActionRow action;
+  final String playerName;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final fundamental = _fundamentalOrNull(action.fundamental);
+    String outcomeLabel = '${action.rating}';
+    if (fundamental != null) {
+      for (final o in fundamental.outcomes) {
+        if (o.rating == action.rating) outcomeLabel = o.label;
+      }
+    }
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: AppColors.ink,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Última: ${fundamental?.label ?? action.fundamental} · $outcomeLabel — $playerName',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.canvas,
               ),
             ),
-          ],
-        ),
+          ),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              foregroundColor: AppColors.canvas,
+              backgroundColor: AppColors.canvas.withValues(alpha: 0.12),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            onPressed: onUndo,
+            icon: const Icon(Icons.undo, size: 20),
+            label: const Text(
+              'Deshacer',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -685,49 +1326,8 @@ class _JerseyBadge extends StatelessWidget {
   );
 }
 
-class _SectionCard extends StatelessWidget {
-  const _SectionCard({
-    required this.title,
-    required this.subtitle,
-    required this.child,
-  });
-  final String title;
-  final String subtitle;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontSize: 23),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: AppColors.inkSoft,
-            ),
-          ),
-          const SizedBox(height: 10),
-          child,
-        ],
-      ),
-    ),
-  );
-}
-
-class _LiveStatsCard extends StatelessWidget {
-  const _LiveStatsCard({required this.player, required this.actions});
-  final PlayerRow? player;
+class _LiveStats extends StatelessWidget {
+  const _LiveStats({required this.actions});
   final List<ActionRow> actions;
 
   @override
@@ -738,60 +1338,45 @@ class _LiveStatsCard extends StatelessWidget {
     final indicators = StatIndicators.compute(aggregate);
     final hasData = aggregate.totalActions > 0;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              player == null
-                  ? 'Estadísticas en vivo'
-                  : 'En vivo · ${player!.shortName}',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontSize: 23),
-            ),
-            const SizedBox(height: 8),
-            if (!hasData)
-              const Text(
-                'Sin datos todavía: anota la primera acción de esta jugadora.',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              )
-            else ...[
-              _IndicatorRow(
-                'Calidad de saque',
-                indicators.serveQuality.display,
-              ),
-              _IndicatorRow(
-                'Puntos directos de saque',
-                indicators.serveAcesPct.display,
-              ),
-              _IndicatorRow(
-                'Promedio de recepción',
-                indicators.receptionAverage.display,
-              ),
-              _IndicatorRow(
-                'Recepción perfecta',
-                indicators.receptionPerfectPct.display,
-              ),
-              _IndicatorRow(
-                'Eficiencia de ataque',
-                indicators.attackEfficiency.display,
-              ),
-              _IndicatorRow(
-                'Efectividad de defensa',
-                indicators.defenseEffectiveness.display,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Acciones: ${aggregate.totalActions} · Saque ${aggregate.serveCount} · Recepción ${aggregate.receptionCount} · Ataque ${aggregate.attackAttempts} · Colocación ${aggregate.setAttempts} · Bloqueo ${aggregate.blockAttempts} · Defensa ${aggregate.defenseAttempts}',
-                style: const TextStyle(fontSize: 13),
-              ),
-            ],
-          ],
+    if (!hasData) {
+      return const Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          'Sin datos todavía: anota la primera acción de esta jugadora.',
+          style: TextStyle(fontWeight: FontWeight.w600),
         ),
-      ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _IndicatorRow('Calidad de saque', indicators.serveQuality.display),
+        _IndicatorRow(
+          'Puntos directos de saque',
+          indicators.serveAcesPct.display,
+        ),
+        _IndicatorRow(
+          'Promedio de recepción',
+          indicators.receptionAverage.display,
+        ),
+        _IndicatorRow(
+          'Recepción perfecta',
+          indicators.receptionPerfectPct.display,
+        ),
+        _IndicatorRow(
+          'Eficiencia de ataque',
+          indicators.attackEfficiency.display,
+        ),
+        _IndicatorRow(
+          'Efectividad de defensa',
+          indicators.defenseEffectiveness.display,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Acciones: ${aggregate.totalActions} · Saque ${aggregate.serveCount} · Recepción ${aggregate.receptionCount} · Ataque ${aggregate.attackAttempts} · Colocación ${aggregate.setAttempts} · Bloqueo ${aggregate.blockAttempts} · Defensa ${aggregate.defenseAttempts}',
+          style: const TextStyle(fontSize: 13),
+        ),
+      ],
     );
   }
 }

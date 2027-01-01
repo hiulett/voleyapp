@@ -1348,9 +1348,10 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
           children: [
             Text(
               'Acciones',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontSize: 23,
+                fontWeight: FontWeight.w800,
+              ),
             ),
             const SizedBox(height: 8),
             if (fee.isDraft) ...[
@@ -1473,9 +1474,10 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
           children: [
             Text(
               'Participantes y estado de cuenta',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontSize: 23,
+                fontWeight: FontWeight.w800,
+              ),
             ),
             const SizedBox(height: 4),
             const Text(
@@ -1619,9 +1621,10 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
           children: [
             Text(
               'Pagos registrados (${payments.length})',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontSize: 23,
+                fontWeight: FontWeight.w800,
+              ),
             ),
             const SizedBox(height: 6),
             if (payments.isEmpty)
@@ -1685,9 +1688,10 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
           children: [
             Text(
               'Entregas de balón',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontSize: 23, fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontSize: 23,
+                fontWeight: FontWeight.w800,
+              ),
             ),
             const SizedBox(height: 4),
             Text(

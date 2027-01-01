@@ -8,7 +8,9 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/models.dart';
 import '../../../core/sync/sync_controller.dart';
 import '../../../core/utils/format.dart';
+import '../../court/presentation/new_session_sheet.dart';
 import '../../court/presentation/session_screen.dart';
+import '../../court/presentation/summary_screen.dart';
 import '../../notifications/notifications_controller.dart';
 import '../../notifications/presentation/notifications_screen.dart';
 import '../../fees/presentation/fees_hub_screen.dart';
@@ -162,6 +164,7 @@ class _HomeData {
     required this.teams,
     required this.counts,
     required this.openSessions,
+    required this.todaySessions,
     required this.occurrences,
     required this.failed,
     required this.conflicts,
@@ -170,6 +173,7 @@ class _HomeData {
   final List<TeamRow> teams;
   final Map<String, int> counts;
   final List<SessionRow> openSessions;
+  final List<SessionRow> todaySessions;
   final List<OccurrenceRow> occurrences;
   final List<Map<String, dynamic>> failed;
   final List<Map<String, dynamic>> conflicts;
@@ -199,10 +203,17 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
     for (final team in teams) {
       counts[team.id] = (await db.playersOfTeam(team.id)).length;
     }
+    final now = DateTime.now();
+    final startLocal = DateTime(now.year, now.month, now.day);
+    final endLocal = startLocal.add(const Duration(days: 1));
     return _HomeData(
       teams: teams,
       counts: counts,
       openSessions: await db.openSessions(),
+      todaySessions: await db.sessionsBetween(
+        startLocal.toUtc().toIso8601String(),
+        endLocal.toUtc().toIso8601String(),
+      ),
       occurrences: await db.upcomingOccurrences(limit: 8),
       failed: await db.failedOutbox(),
       conflicts: await db.conflicts(),
@@ -218,17 +229,15 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
     _reload();
   }
 
-  Future<void> _startPractice(TeamRow team) async {
-    final db = ref.read(localDbProvider);
-    final sessionId = await db.startLocalSession(team.id);
-    await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => SessionScreen(sessionId: sessionId),
-      ),
+  Future<void> _newSession(TeamRow team) async {
+    final sessionId = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => NewSessionSheet(team: team),
     );
-    if (mounted) _reload();
+    if (sessionId == null || !mounted) return;
+    await _openSession(sessionId);
   }
 
   Future<void> _openSession(String sessionId) async {
@@ -239,6 +248,21 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
     );
     if (mounted) _reload();
   }
+
+  Future<void> _openSummary(String sessionId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SummaryScreen(sessionId: sessionId),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
+  IconData _sessionIcon(SessionRow s) => switch (s.sessionType) {
+    'Match' => Icons.emoji_events_outlined,
+    'MeasurableChallenge' => Icons.timer_outlined,
+    _ => Icons.sports_volleyball_outlined,
+  };
 
   Future<void> _openConflicts() async {
     await Navigator.of(
@@ -308,6 +332,61 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                   ),
                 ],
                 const SizedBox(height: 20),
+                _SectionTitle('Hoy'),
+                if (data.todaySessions.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      'Aún no hay sesiones hoy. Toca «Nueva sesión» en un equipo para crear una práctica, un reto medible o un partido.',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.inkSoft,
+                      ),
+                    ),
+                  ),
+                for (final session in data.todaySessions)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Card(
+                      child: ListTile(
+                        minTileHeight: 64,
+                        leading: Icon(
+                          _sessionIcon(session),
+                          color: session.isOpen
+                              ? AppColors.primary
+                              : AppColors.inkSoft,
+                        ),
+                        title: Text(
+                          '${session.teamName} · ${session.typeLabel}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          '${formatTime(session.startedAt)} · ${session.isOpen ? 'En curso' : 'Cerrada'}'
+                          '${(session.opponent ?? '').isEmpty ? '' : ' · vs ${session.opponent}'}',
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              session.isOpen
+                                  ? Icons.play_circle_fill_outlined
+                                  : Icons.summarize_outlined,
+                              color: session.isOpen
+                                  ? AppColors.primary
+                                  : AppColors.inkSoft,
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.chevron_right),
+                          ],
+                        ),
+                        onTap: session.isOpen
+                            ? () => _openSession(session.id)
+                            : () => _openSummary(session.id),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 16),
                 _SectionTitle('Equipos'),
                 if (data.teams.isEmpty)
                   const Padding(
@@ -384,36 +463,36 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                               style: FilledButton.styleFrom(
                                 minimumSize: const Size.fromHeight(56),
                               ),
-                              onPressed: () => _startPractice(team),
-                              icon: const Icon(Icons.play_arrow_rounded),
-                              label: const Text('Iniciar práctica'),
+                              onPressed: () => _newSession(team),
+                              icon: const Icon(Icons.add_circle_outline),
+                              label: const Text('Nueva sesión'),
                             ),
                           ],
                         ),
                       ),
                     ),
                   ),
-                if (data.openSessions.isNotEmpty) ...[
+                if (data.openSessions
+                    .where((s) => !data.todaySessions.any((t) => t.id == s.id))
+                    .isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  _SectionTitle('Sesiones abiertas'),
-                  for (final session in data.openSessions)
+                  _SectionTitle('Sesiones abiertas anteriores'),
+                  for (final session in data.openSessions.where(
+                    (s) => !data.todaySessions.any((t) => t.id == s.id),
+                  ))
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Card(
                         child: ListTile(
                           minTileHeight: 64,
-                          leading: const Icon(
-                            Icons.sports_volleyball,
+                          leading: Icon(
+                            _sessionIcon(session),
                             color: AppColors.primary,
                           ),
                           title: Text(
-                            '${session.teamName} · ${formatTime(session.startedAt)}',
+                            '${session.teamName} · ${session.typeLabel}',
                           ),
-                          subtitle: Text(
-                            session.sessionType == 'Match'
-                                ? 'Partido'
-                                : 'Práctica',
-                          ),
+                          subtitle: Text(formatDateTime(session.startedAt)),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => _openSession(session.id),
                         ),

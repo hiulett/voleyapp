@@ -136,6 +136,8 @@ class SessionRow {
     this.endedAt,
     this.notes,
     this.teamName = '',
+    this.challengeDefinitionId,
+    this.opponent,
   });
 
   final String id;
@@ -147,8 +149,16 @@ class SessionRow {
   final int version;
   final String? notes;
   final String teamName;
+  final String? challengeDefinitionId;
+  final String? opponent;
 
   bool get isOpen => status == 'Open';
+
+  String get typeLabel => switch (sessionType) {
+    'Match' => 'Partido',
+    'MeasurableChallenge' => 'Reto medible',
+    _ => 'Práctica libre',
+  };
 }
 
 class OccurrenceRow {
@@ -189,6 +199,25 @@ class ActionRow {
   final String? voidedAt;
 
   bool get isVoided => voidedAt != null;
+}
+
+/// Definición de reto medible (nombre, fundamento e intentos) guardada en el dispositivo.
+class ChallengeDefRow {
+  const ChallengeDefRow({
+    required this.id,
+    required this.name,
+    required this.attempts,
+    this.fundamental,
+    this.protocol,
+    this.unit,
+  });
+
+  final String id;
+  final String name;
+  final String? fundamental;
+  final int attempts;
+  final String? protocol;
+  final String? unit;
 }
 
 class AttendanceRow {

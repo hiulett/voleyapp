@@ -20,10 +20,23 @@ class LocalDatabase {
     final db = await openDatabase(
       path,
       password: encryptionKey,
-      version: 1,
+      version: 3,
       onCreate: (db, version) async {
         for (final statement in _schema) {
           await db.execute(statement);
+        }
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          // v2: tipo de reto y rival del partido en la sesión local (creación offline de partidos y retos).
+          await db.execute(
+            'ALTER TABLE sessions ADD COLUMN challenge_definition_id TEXT',
+          );
+          await db.execute('ALTER TABLE sessions ADD COLUMN opponent TEXT');
+        }
+        if (oldVersion < 3) {
+          // v3: definiciones de reto para mostrar nombre/intentos/fundamento del reto en cancha.
+          await db.execute(_challengeTable);
         }
       },
     );
@@ -37,14 +50,18 @@ class LocalDatabase {
     'CREATE TABLE IF NOT EXISTS team_players (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, player_id TEXT NOT NULL, joined_on TEXT, left_on TEXT)',
     'CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, team_id TEXT, type TEXT, title TEXT, location TEXT, starts_at TEXT, ends_at TEXT, status TEXT)',
     'CREATE TABLE IF NOT EXISTS occurrences (id TEXT PRIMARY KEY, event_id TEXT, team_id TEXT, starts_at TEXT, ends_at TEXT, status TEXT)',
-    'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, occurrence_id TEXT, session_type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, version INTEGER NOT NULL DEFAULT 0, notes TEXT)',
+    'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, occurrence_id TEXT, session_type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, version INTEGER NOT NULL DEFAULT 0, notes TEXT, challenge_definition_id TEXT, opponent TEXT)',
     'CREATE TABLE IF NOT EXISTS session_players (session_id TEXT NOT NULL, player_id TEXT NOT NULL, called_up INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session_id, player_id))',
     'CREATE TABLE IF NOT EXISTS attendance (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, player_id TEXT NOT NULL, status TEXT NOT NULL, note TEXT, source TEXT NOT NULL DEFAULT \'Staff\', version INTEGER NOT NULL DEFAULT 0)',
     'CREATE TABLE IF NOT EXISTS action_entries (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, player_id TEXT NOT NULL, fundamental TEXT NOT NULL, rating INTEGER NOT NULL, zone TEXT, client_created_at TEXT NOT NULL, voided_at TEXT)',
     'CREATE TABLE IF NOT EXISTS effort_entries (session_id TEXT NOT NULL, player_id TEXT NOT NULL, effort INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session_id, player_id))',
     'CREATE TABLE IF NOT EXISTS outbox (mutation_id TEXT PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, base_version INTEGER, payload TEXT NOT NULL, client_recorded_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT \'pending\', error TEXT, created_at TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS conflicts (id TEXT PRIMARY KEY, entity_type TEXT, entity_id TEXT, base_version INTEGER, server_version INTEGER, client_payload TEXT, server_payload TEXT, created_at TEXT)',
+    _challengeTable,
   ];
+
+  static const String _challengeTable =
+      'CREATE TABLE IF NOT EXISTS challenge_definitions (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, fundamental TEXT, attempts INTEGER NOT NULL, protocol TEXT, unit TEXT, is_active INTEGER NOT NULL DEFAULT 1)';
 
   Future<void> close() => _db.close();
 
@@ -101,6 +118,7 @@ class LocalDatabase {
       'attendance',
       'action_entries',
       'effort_entries',
+      'challenge_definitions',
       'outbox',
       'conflicts',
     ]) {
@@ -168,6 +186,8 @@ class LocalDatabase {
     'ended_at': j['endedAt'],
     'version': j['version'] ?? 0,
     'notes': j['notes'],
+    'challenge_definition_id': j['challengeDefinitionId'],
+    'opponent': j['opponent'],
   });
 
   Future<void> upsertSessionPlayer(Map<String, dynamic> j) =>
@@ -210,6 +230,18 @@ class LocalDatabase {
         'version': j['version'] ?? 0,
       });
 
+  Future<void> upsertChallengeDefinition(Map<String, dynamic> j) =>
+      _upsert('challenge_definitions', {
+        'id': j['id'],
+        'name': j['name'] ?? '',
+        'description': j['description'],
+        'fundamental': j['fundamental'],
+        'attempts': j['attempts'] ?? 0,
+        'protocol': j['protocol'],
+        'unit': j['unit'],
+        'is_active': (j['isActive'] == false) ? 0 : 1,
+      });
+
   Future<void> applyBootstrap(Map<String, dynamic> data, int cursor) async {
     for (final item in (data['teams'] as List? ?? const [])) {
       await upsertTeam(Map<String, dynamic>.from(item as Map));
@@ -241,6 +273,9 @@ class LocalDatabase {
     for (final item in (data['efforts'] as List? ?? const [])) {
       await upsertEffort(Map<String, dynamic>.from(item as Map));
     }
+    for (final item in (data['challengeDefinitions'] as List? ?? const [])) {
+      await upsertChallengeDefinition(Map<String, dynamic>.from(item as Map));
+    }
     await kvSet('cursor', cursor.toString());
     await kvSet('bootstrapped', '1');
   }
@@ -268,11 +303,20 @@ class LocalDatabase {
         case 'session_player':
           await upsertSessionPlayer(data);
         case 'attendance':
+          // Si otra persona creó la asistencia de la misma jugadora (otro id), la fila del servidor
+          // reemplaza a la copia local para no dejar dos asistencias de la misma jugadora.
+          await _db.delete(
+            'attendance',
+            where: 'session_id = ? AND player_id = ? AND id <> ?',
+            whereArgs: [data['sessionId'], data['playerId'], data['id']],
+          );
           await upsertAttendance(data);
         case 'action_entry':
           await upsertAction(data);
         case 'effort':
           await upsertEffort(data);
+        case 'challenge_definition':
+          await upsertChallengeDefinition(data);
         default:
           break; // catálogos no usados por la app de cancha
       }
@@ -400,6 +444,8 @@ class LocalDatabase {
     String teamId, {
     String sessionType = 'PracticeFree',
     String? occurrenceId,
+    String? challengeDefinitionId,
+    String? opponent,
   }) async {
     final id = _uuid.v4();
     final now = DateTime.now().toUtc().toIso8601String();
@@ -413,6 +459,8 @@ class LocalDatabase {
       'ended_at': null,
       'version': 0,
       'notes': null,
+      'challenge_definition_id': challengeDefinitionId,
+      'opponent': opponent,
     });
     await enqueueMutation(
       entity: 'session',
@@ -423,6 +471,8 @@ class LocalDatabase {
         'sessionType': sessionType,
         'occurrenceId': ?occurrenceId,
         'startedAt': now,
+        'challengeDefinitionId': ?challengeDefinitionId,
+        'opponent': ?opponent,
       },
     );
     return id;
@@ -443,6 +493,62 @@ class LocalDatabase {
       payload: const {'reason': 'fin de sesión'},
       baseVersion: session.version > 0 ? session.version : null,
     );
+  }
+
+  /// Reabre una sesión cerrada (solo entrenador del equipo o administrador; el servidor lo vuelve a validar).
+  Future<void> reopenLocalSession(SessionRow session) async {
+    await _db.update(
+      'sessions',
+      {'status': 'Open', 'ended_at': null},
+      where: 'id = ?',
+      whereArgs: [session.id],
+    );
+    await enqueueMutation(
+      entity: 'session',
+      entityId: session.id,
+      op: 'reopen',
+      payload: const {'reason': 'reabrir para corregir'},
+      baseVersion: session.version > 0 ? session.version : null,
+    );
+  }
+
+  Future<ChallengeDefRow?> challengeDefinitionById(String id) async {
+    final rows = await _db.query(
+      'challenge_definitions',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return ChallengeDefRow(
+      id: r['id'] as String,
+      name: r['name'] as String,
+      fundamental: r['fundamental'] as String?,
+      attempts: (r['attempts'] as int?) ?? 0,
+      protocol: r['protocol'] as String?,
+      unit: r['unit'] as String?,
+    );
+  }
+
+  Future<List<ChallengeDefRow>> challengeDefinitions() async {
+    final rows = await _db.query(
+      'challenge_definitions',
+      where: 'is_active = 1',
+      orderBy: 'name ASC',
+    );
+    return rows
+        .map(
+          (r) => ChallengeDefRow(
+            id: r['id'] as String,
+            name: r['name'] as String,
+            fundamental: r['fundamental'] as String?,
+            attempts: (r['attempts'] as int?) ?? 0,
+            protocol: r['protocol'] as String?,
+            unit: r['unit'] as String?,
+          ),
+        )
+        .toList();
   }
 
   /// Deshace una acción: si aún no se ha enviado al servidor se elimina localmente junto con su mutación;
@@ -587,7 +693,74 @@ class LocalDatabase {
     version: (r['version'] as int?) ?? 0,
     notes: r['notes'] as String?,
     teamName: (r['team_name'] as String?) ?? '',
+    challengeDefinitionId: r['challenge_definition_id'] as String?,
+    opponent: r['opponent'] as String?,
   );
+
+  /// Sesiones iniciadas en un rango UTC (p. ej. el día local del dispositivo), abiertas y cerradas.
+  Future<List<SessionRow>> sessionsBetween(String fromUtc, String toUtc) async {
+    final rows = await _db.rawQuery(
+      '''
+      SELECT s.*, COALESCE(t.name, '') AS team_name
+      FROM sessions s LEFT JOIN teams t ON t.id = s.team_id
+      WHERE julianday(s.started_at) >= julianday(?) AND julianday(s.started_at) < julianday(?)
+      ORDER BY julianday(s.started_at) DESC
+      ''',
+      [fromUtc, toUtc],
+    );
+    return rows.map(_toSession).toList();
+  }
+
+  /// ¿Ya existe una sesión (abierta o cerrada) vinculada a esta ocurrencia del calendario?
+  Future<bool> hasSessionForOccurrence(String occurrenceId) async {
+    final rows = await _db.query(
+      'sessions',
+      where: 'occurrence_id = ?',
+      whereArgs: [occurrenceId],
+      limit: 1,
+      columns: ['id'],
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Ocurrencias próximas de un equipo (para vincular una sesión nueva a un evento del calendario).
+  Future<List<OccurrenceRow>> teamOccurrences(
+    String teamId, {
+    int limit = 8,
+    int horizonDays = 14,
+  }) async {
+    final from = DateTime.now()
+        .toUtc()
+        .subtract(const Duration(hours: 2))
+        .toIso8601String();
+    final to = DateTime.now()
+        .toUtc()
+        .add(Duration(days: horizonDays))
+        .toIso8601String();
+    final rows = await _db.rawQuery(
+      '''
+      SELECT o.id, o.team_id, COALESCE(e.title, 'Evento') AS title, COALESCE(e.type, 'Event') AS type,
+             o.starts_at, o.ends_at, o.status
+      FROM occurrences o LEFT JOIN events e ON e.id = o.event_id
+      WHERE o.team_id = ? AND o.starts_at >= ? AND o.starts_at <= ? AND o.status != 'Cancelled'
+      ORDER BY o.starts_at ASC LIMIT ?
+      ''',
+      [teamId, from, to, limit],
+    );
+    return rows
+        .map(
+          (r) => OccurrenceRow(
+            id: r['id'] as String,
+            teamId: r['team_id'] as String,
+            title: r['title'] as String,
+            type: r['type'] as String,
+            startsAt: r['starts_at'] as String,
+            endsAt: r['ends_at'] as String,
+            status: r['status'] as String,
+          ),
+        )
+        .toList();
+  }
 
   /// Jugadoras convocadas a la sesión con su nombre y número.
   Future<List<PlayerRow>> sessionPlayers(String sessionId) async {

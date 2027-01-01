@@ -130,11 +130,19 @@ public static class SyncEndpoints
             var entity = (mutation.Entity ?? string.Empty).Trim().ToLowerInvariant();
             var op = (mutation.Op ?? string.Empty).Trim().ToLowerInvariant();
             SyncMutationResult result;
+            var persisted = false;
 
             try
             {
+                // Cada mutación es atómica (entidad + registro de idempotencia) y puede bloquear filas para
+                // serializar anotaciones concurrentes de varias personas sobre la misma sesión.
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
                 result = await ApplyOneAsync(ac, db, audit, feeService, mutation, entity, op, deviceId, teamIds, now, ct);
+                db.ProcessedMutations.Add(ProcessedMutation.Create(
+                    mutation.MutationId, ac.AcademyId, deviceId, ac.UserId, entity, JsonSerializer.Serialize(result, JsonOpts), now));
                 await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+                persisted = true;
             }
             catch (ApiException ex)
             {
@@ -147,9 +155,13 @@ public static class SyncEndpoints
                 result = new SyncMutationResult(mutation.MutationId, "rejected", mutation.EntityId, null, null, ex.Message);
             }
 
-            db.ProcessedMutations.Add(ProcessedMutation.Create(
-                mutation.MutationId, ac.AcademyId, deviceId, ac.UserId, entity, JsonSerializer.Serialize(result, JsonOpts), now));
-            await db.SaveChangesAsync(ct);
+            if (!persisted)
+            {
+                db.ProcessedMutations.Add(ProcessedMutation.Create(
+                    mutation.MutationId, ac.AcademyId, deviceId, ac.UserId, entity, JsonSerializer.Serialize(result, JsonOpts), now));
+                await db.SaveChangesAsync(ct);
+            }
+
             results.Add(result);
         }
 
@@ -295,7 +307,33 @@ public static class SyncEndpoints
                     return new SyncMutationResult(m.MutationId, "applied", session.Id, session.Version, null, null);
                 }
 
-                throw new ApiException(400, "Operación no soportada para session. Use create o close.");
+                if (op == "reopen")
+                {
+                    var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == m.EntityId, ct)
+                        ?? throw new ApiException(404, "Sesión no encontrada.");
+                    RequireTeam(session.TeamId);
+
+                    // Misma regla que el endpoint online: solo entrenador del equipo o administrador, con auditoría.
+                    var isCoachOfTeam = ac.IsCoach && await db.TeamStaff.AnyAsync(
+                        s => s.TeamId == session.TeamId && s.MembershipId == ac.MembershipId && s.RemovedAt == null, ct);
+                    if (!ac.IsAdmin && !isCoachOfTeam)
+                    {
+                        throw new ApiException(403, "Solo el entrenador o el administrador pueden reabrir una sesión cerrada.");
+                    }
+
+                    if (session.Status == SessionStatus.Open)
+                    {
+                        return new SyncMutationResult(m.MutationId, "duplicate", session.Id, session.Version, null, null);
+                    }
+
+                    session.Reopen(now);
+                    await audit.LogAsync(
+                        ac.AcademyId, ac.UserId, ac.MembershipId, "session.reopened", "session", session.Id.ToString(),
+                        after: new { Status = session.Status.ToString(), Source = "sync" }, ip: null, userAgent: null, cancellationToken: ct);
+                    return new SyncMutationResult(m.MutationId, "applied", session.Id, session.Version, null, null);
+                }
+
+                throw new ApiException(400, "Operación no soportada para session. Use create, close o reopen.");
             }
 
             case "attendance":
@@ -319,6 +357,26 @@ public static class SyncEndpoints
                 var row = await db.Attendance.FirstOrDefaultAsync(a => a.Id == m.EntityId, ct);
                 if (row is null)
                 {
+                    // ¿Otro dispositivo ya creó la asistencia de esta jugadora para la sesión (con otro id)?
+                    // El índice único (session_id, player_id) no debe terminar en un error técnico: o es el mismo
+                    // valor (idempotente) o es un conflicto real que se conserva para que la persona decida.
+                    var other = await db.Attendance.FirstOrDefaultAsync(a => a.SessionId == session.Id && a.PlayerId == p.PlayerId, ct);
+                    if (other is not null)
+                    {
+                        var sameValue = other.Status == status
+                            && string.Equals(other.Note ?? string.Empty, p.Note?.Trim() ?? string.Empty, StringComparison.Ordinal);
+                        if (sameValue)
+                        {
+                            return new SyncMutationResult(m.MutationId, "duplicate", other.Id, other.Version, null, null);
+                        }
+
+                        // keep_client actualizará la fila existente (el conflicto apunta al id del servidor).
+                        return await ConflictAsync(
+                            ac, db, "attendance", m with { EntityId = other.Id }, other.Version,
+                            JsonSerializer.Serialize(new AttendancePayload(other.SessionId, other.PlayerId, other.Status.ToString(), other.Note, other.Source.ToString()), JsonOpts),
+                            deviceId, now, ct);
+                    }
+
                     if (!await db.SessionPlayers.AnyAsync(sp => sp.SessionId == session.Id && sp.PlayerId == p.PlayerId, ct))
                     {
                         throw new ApiException(400, "La jugadora no está convocada a la sesión.");
@@ -403,6 +461,11 @@ public static class SyncEndpoints
                 {
                     return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "session_closed: la sesión está cerrada; reábrela para anular o registrar acciones.");
                 }
+
+                // Bloquea la fila de la sesión: serializa anotaciones concurrentes de varias personas y
+                // garantiza que el tope de intentos de un reto medible no se exceda entre dos dispositivos.
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM public.sessions WHERE id = {session.Id} FOR UPDATE", ct);
 
                 if (!await db.SessionPlayers.AnyAsync(sp => sp.SessionId == session.Id && sp.PlayerId == p.PlayerId, ct))
                 {

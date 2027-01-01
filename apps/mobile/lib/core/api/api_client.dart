@@ -593,6 +593,25 @@ class ApiClient {
     return resp.data ?? const [];
   }
 
+  Future<List<dynamic>> challengeDefinitions() async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>(
+        '/api/v1/challenge-definitions',
+        options: _options(),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<void> reopenSession(String sessionId) async {
+    await _run(
+      () => _dio.post<dynamic>(
+        '/api/v1/sessions/$sessionId/reopen',
+        options: _options(),
+      ),
+    );
+  }
+
   Future<List<int>> downloadPlayerStatsExport(
     String playerId,
     String format,

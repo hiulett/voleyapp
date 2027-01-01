@@ -28,6 +28,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
   Map<String, int> _efforts = {};
   bool _loading = true;
   bool _syncing = false;
+  bool _reopening = false;
 
   @override
   void initState() {
@@ -145,6 +146,30 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
     if (mounted) setState(() => _syncing = false);
   }
 
+  Future<void> _reopen(SessionRow session) async {
+    setState(() => _reopening = true);
+    try {
+      await ref.read(localDbProvider).reopenLocalSession(session);
+      await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
+      unawaited(ref.read(syncControllerProvider.notifier).refreshAll());
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Sesión reabierta: ya puedes corregir en cancha.'),
+          ),
+        );
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _reopening = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('No se pudo reabrir: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -163,11 +188,11 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
       activeActions.map((a) => (a.fundamental, a.rating)),
     );
     final teamIndicators = StatIndicators.compute(teamAggregate);
-    final typeLabel = switch (session.sessionType) {
-      'Match' => 'Partido',
-      'MeasurableChallenge' => 'Reto medible',
-      _ => 'Práctica libre',
-    };
+    final typeLabel = session.typeLabel;
+    final membership = ref.watch(authControllerProvider).membership;
+    final canReopen =
+        membership != null &&
+        (membership.isAdmin || membership.roles.contains('Coach'));
 
     return Scaffold(
       appBar: AppBar(
@@ -267,6 +292,19 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
             label: Text(_syncing ? 'Sincronizando…' : 'Sincronizar ahora'),
           ),
           const SizedBox(height: 10),
+          if (!session.isOpen && canReopen) ...[
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+              ),
+              onPressed: _reopening ? null : () => _reopen(session),
+              icon: const Icon(Icons.lock_open_outlined),
+              label: Text(
+                _reopening ? 'Reabriendo…' : 'Reabrir sesión para corregir',
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(56),
