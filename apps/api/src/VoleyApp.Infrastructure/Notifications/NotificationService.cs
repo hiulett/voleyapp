@@ -126,13 +126,17 @@ public sealed class NotificationService(VoleyDbContext db, IDateTimeProvider clo
             .Select(s => s.MembershipId)
             .ToListAsync(cancellationToken);
 
-        var userIds = await db.Memberships
+        // Personal asignado al equipo + administradores de la academia (que también usan la app de cancha).
+        var teamUserIds = await db.Memberships
             .Where(m => staffMembershipIds.Contains(m.Id) && m.Status == MembershipStatus.Active)
             .Select(m => m.UserId)
-            .Distinct()
+            .ToListAsync(cancellationToken);
+        var adminUserIds = await db.Memberships
+            .Where(m => m.AcademyId == academyId && m.Status == MembershipStatus.Active && m.Roles.Any(r => r.Role == Role.AcademyAdmin))
+            .Select(m => m.UserId)
             .ToListAsync(cancellationToken);
 
-        foreach (var userId in userIds)
+        foreach (var userId in teamUserIds.Concat(adminUserIds).Distinct())
         {
             await NotifyUserAsync(academyId, userId, type, title, body, dataJson, dedupeKey, cancellationToken);
         }
