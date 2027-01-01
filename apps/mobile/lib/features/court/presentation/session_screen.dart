@@ -56,7 +56,21 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   Map<String, AttendanceRow> _attendance = {};
   List<ActionRow> _actions = [];
   ChallengeDefRow? _challenge;
+
+  /// Jugadora elegida en modo «Por jugadora» (se mantiene resaltada en la tira).
   String? _selectedPlayerId;
+
+  /// Última jugadora a la que se le asignó una acción en modo «Por jugada»
+  /// (solo para estadísticas/reto: en ese modo la tira no deja a nadie marcado).
+  String? _playPlayerId;
+
+  /// Jugadora resaltada un instante al asignarle la jugada en modo «Por jugada».
+  String? _flashPlayerId;
+  Timer? _flashTimer;
+
+  /// Resultado resaltado un instante en modo «Por jugadora» al registrar la acción.
+  ({String fundamental, int rating})? _flashOutcome;
+  Timer? _flashOutcomeTimer;
   String _activeFundamental = fundamentalCatalog.first.fundamental;
   bool _fundamentalTouched = false;
   String _mode = 'player';
@@ -76,8 +90,14 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   @override
   void dispose() {
     _poll?.cancel();
+    _flashTimer?.cancel();
+    _flashOutcomeTimer?.cancel();
     super.dispose();
   }
+
+  /// Jugadora activa para la tarjeta de reto y las estadísticas en vivo.
+  PlayerRow? get _activePlayer =>
+      _playerById(_mode == 'player' ? _selectedPlayerId : _playPlayerId);
 
   Future<void> _autoPull() async {
     if (!mounted || _loading) return;
@@ -284,7 +304,6 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   ) async {
     if (_challengeCompleteFor(player.id)) {
       final attempts = _challenge?.attempts ?? 0;
-      setState(() => _pending = null);
       _showMessage(
         '${player.shortName} ya completó los $attempts intentos del reto.',
       );
@@ -321,9 +340,15 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
     HapticFeedback.mediumImpact();
     setState(() {
+      // El resultado elegido se limpia: los botones vuelven todos a blanco.
       _pending = null;
-      _selectedPlayerId = player.id;
       _activeFundamental = fundamental.fundamental;
+      if (_mode == 'player') {
+        _selectedPlayerId = player.id;
+      } else {
+        // En «Por jugada» la jugadora solo queda marcada un instante al asignarle la acción.
+        _playPlayerId = player.id;
+      }
     });
     await _reload();
     await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
@@ -404,14 +429,57 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   // ------------------------------------------------------------------ interacción de anotación
 
   void _onPlayerTap(PlayerRow player) {
-    HapticFeedback.selectionClick();
-    final pending = _pending;
-    if (_mode == 'play' && pending != null) {
-      // Modo «Por jugada»: el resultado ya está elegido, este toque registra la acción.
+    if (_mode == 'play') {
+      final pending = _pending;
+      if (pending == null) {
+        _showMessage(
+          'Primero toca el resultado de arriba y luego la jugadora.',
+        );
+        return;
+      }
+      if (_challengeCompleteFor(player.id)) {
+        final attempts = _challenge?.attempts ?? 0;
+        _showMessage(
+          '${player.shortName} ya completó los $attempts intentos del reto.',
+        );
+        return;
+      }
+      HapticFeedback.selectionClick();
+      // La jugadora se marca en el momento de asignarle la jugada y se desmarca al instante;
+      // el resultado elegido también se limpia para empezar de nuevo con todo en blanco.
+      setState(() {
+        _flashPlayerId = player.id;
+        _playPlayerId = player.id;
+        _pending = null;
+      });
+      _flashTimer?.cancel();
+      _flashTimer = Timer(const Duration(milliseconds: 450), () {
+        if (mounted) setState(() => _flashPlayerId = null);
+      });
       _recordAction(player, pending.fundamental, pending.outcome);
       return;
     }
+    HapticFeedback.selectionClick();
     setState(() => _selectedPlayerId = player.id);
+  }
+
+  void _onModeChanged(String mode) {
+    if (mode == _mode) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _mode = mode;
+      _pending = null;
+      _flashPlayerId = null;
+      _flashTimer?.cancel();
+      _flashOutcome = null;
+      _flashOutcomeTimer?.cancel();
+      if (mode == 'player' &&
+          (_selectedPlayerId == null ||
+              !_players.any((p) => p.id == _selectedPlayerId))) {
+        _selectedPlayerId =
+            _playPlayerId ?? (_players.isEmpty ? null : _players.first.id);
+      }
+    });
   }
 
   void _onFundamentalTap(String code) {
@@ -430,7 +498,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     if (_mode == 'play') {
       HapticFeedback.selectionClick();
       setState(() {
-        _pending = (fundamental: fundamental, outcome: outcome);
+        final current = _pending;
+        final isSame =
+            current != null &&
+            current.fundamental.fundamental == fundamental.fundamental &&
+            current.outcome.rating == outcome.rating;
+        // Tocar el mismo resultado otra vez lo deselecciona (vuelve a blanco).
+        _pending = isSame ? null : (fundamental: fundamental, outcome: outcome);
       });
       return;
     }
@@ -439,6 +513,17 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       _showMessage('Primero elige una jugadora en la tira de abajo.');
       return;
     }
+    // Se resalta el resultado tocado y, al terminar de registrarlo, vuelve a blanco.
+    setState(() {
+      _flashOutcome = (
+        fundamental: fundamental.fundamental,
+        rating: outcome.rating,
+      );
+    });
+    _flashOutcomeTimer?.cancel();
+    _flashOutcomeTimer = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) setState(() => _flashOutcome = null);
+    });
     _recordAction(selected, fundamental, outcome);
   }
 
@@ -617,19 +702,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                     ),
                   ],
                   selected: {_mode},
-                  onSelectionChanged: (value) {
-                    HapticFeedback.selectionClick();
-                    setState(() {
-                      _mode = value.first;
-                      _pending = null;
-                    });
-                  },
+                  onSelectionChanged: (value) => _onModeChanged(value.first),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   _mode == 'player'
                       ? 'Elige la jugadora en la tira de abajo y toca el resultado. Si repite el mismo fundamento es 1 toque.'
-                      : 'Toca el resultado y luego la jugadora en la tira de abajo: 2 toques por jugada, cambie quien cambie.',
+                      : 'Toca un resultado (se marca en color) y luego la jugadora en la tira de abajo. Al asignarla, todo vuelve a blanco.',
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -662,6 +741,15 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                           fontSize: 13.5,
                           fontWeight: FontWeight.w800,
                           color: AppColors.ink,
+                        ),
+                      )
+                    else if (_mode == 'play' && _pending != null)
+                      Text(
+                        'Elegido: ${_pending!.outcome.label}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primary,
                         ),
                       ),
                   ],
@@ -714,7 +802,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
   Widget _challengeCard() {
     final challenge = _challenge!;
-    final selected = _playerById(_selectedPlayerId);
+    final selected = _activePlayer;
     final done = selected == null ? 0 : _challengeDoneFor(selected.id);
     final complete = done >= challenge.attempts && challenge.attempts > 0;
     return Container(
@@ -841,7 +929,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   Widget _outcomesGrid() {
     final fundamental = _activeFundamentalOption;
     final isOpen = _session?.isOpen ?? false;
-    final selected = _playerById(_selectedPlayerId);
+    final selected = _mode == 'player' ? _playerById(_selectedPlayerId) : null;
+    final pending = _pending;
     final blockedByChallenge =
         _mode == 'player' &&
         selected != null &&
@@ -878,6 +967,15 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                       fundamental,
                       outcome,
                       enabled: enabledBase,
+                      selected: _mode == 'play'
+                          ? (pending != null &&
+                                pending.fundamental.fundamental ==
+                                    fundamental.fundamental &&
+                                pending.outcome.rating == outcome.rating)
+                          : (_flashOutcome != null &&
+                                _flashOutcome!.fundamental ==
+                                    fundamental.fundamental &&
+                                _flashOutcome!.rating == outcome.rating),
                     ),
                   ),
               ],
@@ -892,26 +990,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     FundamentalOption fundamental,
     OutcomeOption outcome, {
     required bool enabled,
+    required bool selected,
   }) {
-    final isBest = outcome.rating == fundamental.outcomes.first.rating;
-    final isNegative =
-        outcome.rating == 0 && fundamental.fundamental != 'Defense';
-    final Color background;
-    final Color foreground;
-    final Color border;
-    if (isBest) {
-      background = AppColors.primary;
-      foreground = AppColors.onPrimary;
-      border = AppColors.primary;
-    } else if (isNegative) {
-      background = AppColors.danger;
-      foreground = AppColors.onPrimary;
-      border = AppColors.danger;
-    } else {
-      background = AppColors.canvas;
-      foreground = AppColors.ink;
-      border = AppColors.ink;
-    }
+    // Todos los resultados están en blanco; solo el que se toca (en «Por jugada») se pinta
+    // con el color de acento para saber exactamente cuál se eligió. Al asignarlo, vuelve a blanco.
+    final Color background = selected ? AppColors.primary : AppColors.canvas;
+    final Color foreground = selected ? AppColors.onPrimary : AppColors.ink;
+    final Color border = selected ? AppColors.primary : AppColors.ink;
 
     return Opacity(
       opacity: enabled ? 1 : 0.38,
@@ -995,7 +1080,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                   pending != null
                       ? '¿Quién hizo ${pending.fundamental.label} · ${pending.outcome.label}?'
                       : (_mode == 'play'
-                            ? 'Jugadoras · toca una para anotar la jugada'
+                            ? 'Jugadoras · elige primero un resultado de arriba'
                             : 'Jugadoras · toca para elegir'),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -1044,7 +1129,11 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   }
 
   Widget _stripChip(PlayerRow player) {
-    final selected = player.id == _selectedPlayerId;
+    // En «Por jugadora» queda marcada la jugadora elegida; en «Por jugada» la marca dura
+    // solo el instante en que se le asigna la acción (después nadie queda seleccionado).
+    final selected = _mode == 'player'
+        ? player.id == _selectedPlayerId
+        : player.id == _flashPlayerId;
     final count = _actionCountFor(player.id);
     final complete = _challengeCompleteFor(player.id);
     final Color foreground = selected ? AppColors.canvas : AppColors.ink;
@@ -1145,7 +1234,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   }
 
   Widget _statsTile() {
-    final selected = _playerById(_selectedPlayerId);
+    final selected = _activePlayer;
     final actions = selected == null
         ? <ActionRow>[]
         : _activeActions.where((a) => a.playerId == selected.id).toList();
@@ -1164,7 +1253,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
         ),
         subtitle: Text(
-          '${actions.length} acciones de ${selected?.shortName ?? 'la jugadora'}',
+          selected == null
+              ? (_mode == 'play'
+                    ? 'Se muestran de la última jugadora a la que anotes una acción.'
+                    : 'Elige una jugadora para ver sus indicadores.')
+              : (_mode == 'play'
+                    ? '${actions.length} acciones de ${selected.shortName} (última asignada)'
+                    : '${actions.length} acciones de ${selected.shortName}'),
           style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
         ),
         children: [_LiveStats(actions: actions)],
