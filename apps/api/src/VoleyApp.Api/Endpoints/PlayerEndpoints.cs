@@ -34,7 +34,9 @@ public sealed record CreatePlayerRequest(
     string? UniformSize,
     string? EmergencyContactName,
     string? EmergencyContactPhone,
-    Guid? TeamId);
+    Guid? TeamId,
+    bool? GuardianConsentSigned = null,
+    string? ConsentEvidence = null);
 
 public sealed record UpdatePlayerRequest(
     string FullName,
@@ -143,24 +145,64 @@ public static class PlayerEndpoints
         IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
     {
         await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
-        ac.RequireAdmin();
+
+        // El administrador puede crear en cualquier equipo; el entrenador o asistente solo en su equipo.
+        if (!ac.IsAdmin)
+        {
+            var isStaffOfTeam = ac.IsStaff && req.TeamId is not null && await ac.IsStaffOfTeamAsync(req.TeamId.Value, ct);
+            if (!isStaffOfTeam)
+            {
+                throw new ApiException(403, "Solo el administrador o el personal del equipo pueden agregar jugadoras (el entrenador debe indicar su equipo).");
+            }
+        }
+
+        if (req.TeamId is not null && !await db.Teams.AnyAsync(t => t.Id == req.TeamId, ct))
+        {
+            throw new ApiException(400, "Equipo no encontrado en la academia.");
+        }
 
         var now = clock.UtcNow;
         var today = DateOnly.FromDateTime(now.UtcDateTime);
-        var player = Player.Create(
-            ac.AcademyId, req.FullName, req.BirthDate, today, now,
-            req.Position, req.JerseyNumber, req.UniformSize, req.EmergencyContactName, req.EmergencyContactPhone);
+        Player player;
+        try
+        {
+            player = Player.Create(
+                ac.AcademyId, req.FullName, req.BirthDate, today, now,
+                req.Position, req.JerseyNumber, req.UniformSize, req.EmergencyContactName, req.EmergencyContactPhone);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ApiException(400, "Datos de la jugadora inválidos.", ex.Message);
+        }
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Players.Add(player);
 
         if (req.TeamId is not null)
         {
-            if (!await db.Teams.AnyAsync(t => t.Id == req.TeamId, ct))
-            {
-                throw new ApiException(400, "Equipo no encontrado en la academia.");
-            }
-
             db.TeamPlayers.Add(TeamPlayer.Join(ac.AcademyId, req.TeamId.Value, player.Id, today, now));
+        }
+
+        if (req.GuardianConsentSigned == true)
+        {
+            // El acudiente firmó el consentimiento de tratamiento de datos de forma presencial:
+            // el personal registra la evidencia y la jugadora queda activa de una vez.
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes($"consentimiento-presencial:{player.Id}:{player.FullName}"))).ToLowerInvariant();
+            var evidence = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                source = "presencial",
+                registeredByUserId = ac.UserId,
+                note = string.IsNullOrWhiteSpace(req.ConsentEvidence) ? null : req.ConsentEvidence.Trim()
+            });
+            db.Consents.Add(Consent.Grant(ac.AcademyId, player.Id, ac.UserId, ConsentType.DataProcessing, "presencial-1", hash, evidence, now));
+            // 1.ª pasada: inserta jugadora + convocatoria + consentimiento (el trigger exige que exista antes de activar).
+            await db.SaveChangesAsync(ct);
+            player.Activate(now);
+            await audit.LogAsync(
+                ac.AcademyId, ac.UserId, ac.MembershipId, "player.activated", "player", player.Id.ToString(),
+                before: new { Status = nameof(PlayerStatus.PendingConsent) }, after: new { Status = player.Status.ToString(), Source = "consentimiento_presencial" },
+                ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         }
 
         await audit.LogAsync(
@@ -168,6 +210,7 @@ public static class PlayerEndpoints
             after: new { player.FullName, Status = player.Status.ToString(), req.TeamId },
             ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         return Results.Created($"/api/v1/players/{player.Id}", new { player.Id, player.FullName, Status = player.Status.ToString() });
     }

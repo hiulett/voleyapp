@@ -8,9 +8,13 @@ import '../../../core/models/fee_models.dart';
 import '../../../core/models/models.dart';
 import 'fee_detail_screen.dart';
 
-/// Formulario para crear una cuota con propósito (queda en borrador hasta agregar participantes y activarla).
+/// Formulario para crear o editar una cuota con propósito.
+/// Al crear queda en borrador hasta agregar participantes y activarla.
 class CreateFeeScreen extends ConsumerStatefulWidget {
-  const CreateFeeScreen({super.key});
+  const CreateFeeScreen({super.key, this.fee});
+
+  /// Si viene una cuota, el formulario trabaja en modo edición.
+  final FeeSummaryItem? fee;
 
   @override
   ConsumerState<CreateFeeScreen> createState() => _CreateFeeScreenState();
@@ -27,6 +31,7 @@ class _CreateFeeScreenState extends ConsumerState<CreateFeeScreen> {
 
   String _frequency = 'Weekly';
   String _method = 'Manual';
+  bool _isBallFee = false;
   String? _teamId;
   bool _teamDefaultSet = false;
   DateTime _startsOn = DateTime.now();
@@ -37,12 +42,42 @@ class _CreateFeeScreenState extends ConsumerState<CreateFeeScreen> {
   List<TeamRow> _teams = [];
   bool _teamsLoading = true;
 
+  bool get _isEditing => widget.fee != null;
+
   bool get _isAdmin =>
       ref.read(authControllerProvider).membership?.isAdmin == true;
+
+  static String _numText(double value) => value == value.roundToDouble()
+      ? value.toStringAsFixed(0)
+      : value.toStringAsFixed(2);
 
   @override
   void initState() {
     super.initState();
+    final fee = widget.fee;
+    if (fee != null) {
+      _teamId = fee.teamId;
+      _teamDefaultSet = true;
+      _name.text = fee.name;
+      _purpose.text = fee.purpose;
+      _amount.text = _numText(fee.amount);
+      _goalAmount.text = fee.goalAmount == null
+          ? ''
+          : _numText(fee.goalAmount!);
+      _goalDescription.text = fee.goalDescription ?? '';
+      _rules.text = fee.rulesText;
+      _frequency = fee.frequency.isEmpty ? 'Weekly' : fee.frequency;
+      _isBallFee = fee.isBallFee;
+      _method = fee.deliveryMethod.isEmpty ? 'Manual' : fee.deliveryMethod;
+      _ballPrice.text = fee.ballPrice == null ? '' : _numText(fee.ballPrice!);
+      _startsOn = DateTime.tryParse(fee.startsOn) ?? DateTime.now();
+      if (fee.endsOn != null) {
+        _hasEndDate = true;
+        _endsOn =
+            DateTime.tryParse(fee.endsOn!) ??
+            _startsOn.add(const Duration(days: 90));
+      }
+    }
     _loadTeams();
   }
 
@@ -80,7 +115,7 @@ class _CreateFeeScreenState extends ConsumerState<CreateFeeScreen> {
     final goal = goalText.isEmpty
         ? null
         : double.tryParse(goalText.replaceAll(',', '.'));
-    final ballText = _ballPrice.text.trim();
+    final ballText = _isBallFee ? _ballPrice.text.trim() : '';
     final ball = ballText.isEmpty
         ? null
         : double.tryParse(ballText.replaceAll(',', '.'));
@@ -104,7 +139,7 @@ class _CreateFeeScreenState extends ConsumerState<CreateFeeScreen> {
       return;
     }
 
-    if (ballText.isNotEmpty && (ball == null || ball <= 0)) {
+    if (_isBallFee && ballText.isNotEmpty && (ball == null || ball <= 0)) {
       setState(
         () => _error = 'El precio del balón debe ser un número mayor que 0.',
       );
@@ -117,28 +152,38 @@ class _CreateFeeScreenState extends ConsumerState<CreateFeeScreen> {
     });
 
     try {
-      final created = await ref.read(apiClientProvider).createFee({
-        'teamId': _teamId,
+      final body = <String, dynamic>{
         'name': _name.text.trim(),
         'purpose': _purpose.text.trim(),
         'amount': amount,
         'frequency': _frequency,
         'startsOn': _fmt(_startsOn),
-        if (_hasEndDate) 'endsOn': _fmt(_endsOn),
+        'endsOn': _hasEndDate ? _fmt(_endsOn) : null,
         'goalAmount': goal,
         'goalDescription': _goalDescription.text.trim().isEmpty
             ? null
             : _goalDescription.text.trim(),
         'rulesText': _rules.text.trim(),
-        'deliveryMethod': _method,
-        'ballPrice': ball,
-      });
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(
-          builder: (_) => FeeDetailScreen(feeId: created['id'] as String),
-        ),
-      );
+        // El método de entrega y el precio del balón solo aplican a cuotas de balón.
+        'deliveryMethod': _isBallFee ? _method : 'Manual',
+        'ballPrice': _isBallFee ? ball : null,
+      };
+
+      final api = ref.read(apiClientProvider);
+      if (_isEditing) {
+        await api.updateFee(widget.fee!.id, body);
+        if (!mounted) return;
+        Navigator.of(context).pop(true);
+      } else {
+        body['teamId'] = _teamId;
+        final created = await api.createFee(body);
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute<void>(
+            builder: (_) => FeeDetailScreen(feeId: created['id'] as String),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -154,45 +199,50 @@ class _CreateFeeScreenState extends ConsumerState<CreateFeeScreen> {
     final teamValue = _teamId ?? (_isAdmin ? '' : null);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Nueva cuota')),
+      appBar: AppBar(title: Text(_isEditing ? 'Editar cuota' : 'Nueva cuota')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
-            'La cuota queda en borrador: después agregas participantes y la activas. El propósito es obligatorio.',
+          Text(
+            _isEditing
+                ? 'Cambia los datos de la cuota. Si ya tiene cargos generados, el monto, la frecuencia y el inicio no se podrán cambiar.'
+                : 'La cuota queda en borrador: después agregas participantes y la activas. El propósito es obligatorio.',
           ),
           const SizedBox(height: 14),
-          if (_teamsLoading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: LinearProgressIndicator(),
-            )
-          else if (_teams.isNotEmpty || _isAdmin)
-            DropdownButtonFormField<String>(
-              key: ValueKey('team-$teamValue-${_teams.length}'),
-              initialValue: teamValue,
-              decoration: const InputDecoration(
-                labelText: 'Equipo',
-                border: OutlineInputBorder(),
+          if (!_isEditing) ...[
+            if (_teamsLoading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: LinearProgressIndicator(),
+              )
+            else if (_teams.isNotEmpty || _isAdmin)
+              DropdownButtonFormField<String>(
+                key: ValueKey('team-$teamValue-${_teams.length}'),
+                initialValue: teamValue,
+                decoration: const InputDecoration(
+                  labelText: 'Equipo',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  if (_isAdmin)
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('Toda la academia (sin equipo)'),
+                    ),
+                  for (final team in _teams)
+                    DropdownMenuItem(value: team.id, child: Text(team.name)),
+                ],
+                onChanged: (value) => setState(
+                  () =>
+                      _teamId = (value == null || value.isEmpty) ? null : value,
+                ),
+              )
+            else
+              const Text(
+                'No hay equipos sincronizados. Sincroniza desde la pestaña «Cancha» primero.',
               ),
-              items: [
-                if (_isAdmin)
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('Toda la academia (sin equipo)'),
-                  ),
-                for (final team in _teams)
-                  DropdownMenuItem(value: team.id, child: Text(team.name)),
-              ],
-              onChanged: (value) => setState(
-                () => _teamId = (value == null || value.isEmpty) ? null : value,
-              ),
-            )
-          else
-            const Text(
-              'No hay equipos sincronizados. Sincroniza desde la pestaña «Cancha» primero.',
-            ),
-          const SizedBox(height: 12),
+            const SizedBox(height: 12),
+          ],
           TextField(
             controller: _name,
             decoration: const InputDecoration(
@@ -206,7 +256,8 @@ class _CreateFeeScreenState extends ConsumerState<CreateFeeScreen> {
             maxLines: 2,
             decoration: const InputDecoration(
               labelText: 'Propósito (obligatorio)',
-              hintText: 'Ej.: Comprar balones para los entrenamientos',
+              hintText:
+                  'Ej.: Transporte al torneo, uniformes, balones para los entrenamientos',
               border: OutlineInputBorder(),
             ),
           ),
@@ -327,33 +378,51 @@ class _CreateFeeScreenState extends ConsumerState<CreateFeeScreen> {
             decoration: const InputDecoration(
               labelText: 'Reglas de la cuota (obligatorias)',
               hintText:
-                  'Ej.: Aporte semanal de B/.5. El dinero se usa solo para los balones del equipo.',
+                  'Ej.: Aporte semanal de B/.5. El dinero se usa solo para el transporte del equipo.',
               border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            key: ValueKey('method-$_method'),
-            initialValue: _method,
-            decoration: const InputDecoration(
-              labelText: 'Método de entrega de balones',
-              border: OutlineInputBorder(),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _isBallFee,
+            onChanged: (v) => setState(() => _isBallFee = v),
+            title: const Text(
+              '¿Es para comprar o entregar balones?',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
             ),
-            items: [
-              for (final entry in deliveryMethodLabels.entries)
-                DropdownMenuItem(value: entry.key, child: Text(entry.value)),
-            ],
-            onChanged: (value) => setState(() => _method = value ?? _method),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _ballPrice,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Precio del balón en B/. (opcional)',
-              border: OutlineInputBorder(),
+            subtitle: const Text(
+              'Solo si lo marcas aparecen el método de entrega y el precio del balón. Para transporte, uniformes u otros fines déjalo apagado.',
+              style: TextStyle(fontSize: 12.5),
             ),
           ),
+          if (_isBallFee) ...[
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              key: ValueKey('method-$_method'),
+              initialValue: _method,
+              decoration: const InputDecoration(
+                labelText: 'Método de entrega de balones (opcional)',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final entry in deliveryMethodLabels.entries)
+                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+              ],
+              onChanged: (value) => setState(() => _method = value ?? _method),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _ballPrice,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Precio del balón en B/. (opcional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
@@ -378,7 +447,11 @@ class _CreateFeeScreenState extends ConsumerState<CreateFeeScreen> {
                     child: CircularProgressIndicator(strokeWidth: 3),
                   )
                 : const Icon(Icons.save_outlined),
-            label: Text(_saving ? 'Creando…' : 'Crear cuota'),
+            label: Text(
+              _saving
+                  ? (_isEditing ? 'Guardando…' : 'Creando…')
+                  : (_isEditing ? 'Guardar cambios' : 'Crear cuota'),
+            ),
           ),
           const SizedBox(height: 24),
         ],

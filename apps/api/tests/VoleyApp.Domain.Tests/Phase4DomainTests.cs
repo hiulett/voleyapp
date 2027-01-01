@@ -121,3 +121,29 @@ public sealed class FeeDomainTests
         Assert.Equal(0m, payment.PotAmount + delivery.PotAmount + refund.PotAmount);
     }
 }
+
+public sealed class FeeEditDomainTests
+{
+    [Fact]
+    public void Editar_cuota_permite_cambios_basicos_y_bloquea_financieros_con_cargos()
+    {
+        var now = new DateTimeOffset(2027, 1, 10, 15, 0, 0, TimeSpan.Zero);
+        var start = new DateOnly(2027, 1, 4);
+        var fee = Fee.Create(Guid.NewGuid(), null, "Transporte", "Bus para el torneo", 8m, FeeFrequency.Unique, start, null, 120m, "Bus", "Aporte único", DeliveryMethod.Manual, null, Guid.NewGuid(), now);
+
+        fee.UpdateDetails("Transporte al torneo", "Bus para el torneo nacional", 10m, FeeFrequency.Weekly, start.AddDays(1), start.AddDays(30), 150m, "Bus y peajes", DeliveryMethod.Manual, null, allowFinancialChanges: true, now.AddMinutes(1));
+        Assert.Equal("Transporte al torneo", fee.Name);
+        Assert.Equal(10m, fee.Amount);
+        Assert.Equal(FeeFrequency.Weekly, fee.Frequency);
+        Assert.Null(fee.BallPrice);
+
+        Assert.Throws<InvalidOperationException>(() => fee.UpdateDetails("Transporte", "Bus", 12m, FeeFrequency.Weekly, start.AddDays(1), null, 150m, null, DeliveryMethod.Manual, null, allowFinancialChanges: false, now.AddMinutes(2)));
+        fee.UpdateDetails("Transporte al torneo", "Bus para el torneo nacional", 10m, FeeFrequency.Weekly, start.AddDays(1), null, 200m, "Meta nueva", DeliveryMethod.Manual, null, allowFinancialChanges: false, now.AddMinutes(3));
+        Assert.Equal(200m, fee.GoalAmount);
+
+        fee.Activate(now.AddMinutes(4));
+        Assert.Throws<ArgumentException>(() => fee.UpdateDetails("  ", "Bus", 10m, FeeFrequency.Weekly, start.AddDays(1), null, null, null, DeliveryMethod.Manual, null, true, now.AddMinutes(5)));
+        fee.Close(now.AddMinutes(6));
+        Assert.Throws<InvalidOperationException>(() => fee.UpdateDetails("Otro", "Bus", 10m, FeeFrequency.Weekly, start.AddDays(1), null, null, null, DeliveryMethod.Manual, null, true, now.AddMinutes(7)));
+    }
+}

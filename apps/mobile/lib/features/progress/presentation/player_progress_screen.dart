@@ -28,6 +28,7 @@ class _ProgressData {
     required this.goals,
     required this.badges,
     required this.definitions,
+    required this.attendance,
   });
 
   final PlayerStatsResult practice;
@@ -35,6 +36,7 @@ class _ProgressData {
   final List<GoalItem> goals;
   final List<PlayerBadgeItem> badges;
   final List<BadgeDefinitionItem> definitions;
+  final PlayerAttendanceStats attendance;
 }
 
 /// Progreso de una jugadora: gráficas por semana (práctica y partido por separado, con intentos y «Sin datos»),
@@ -79,6 +81,7 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
       api.playerGoals(widget.playerId),
       api.playerBadges(widget.playerId),
       api.badgeDefinitions(),
+      api.attendanceStats(widget.playerId),
     ]);
 
     return _ProgressData(
@@ -106,6 +109,9 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
             ),
           )
           .toList(),
+      attendance: PlayerAttendanceStats.fromJson(
+        Map<String, dynamic>.from(raws[5] as Map),
+      ),
     );
   }
 
@@ -504,6 +510,8 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
               children: [
                 _statsCard(data),
                 const SizedBox(height: 12),
+                _attendanceCard(data),
+                const SizedBox(height: 12),
                 _goalsCard(data),
                 const SizedBox(height: 12),
                 _badgesCard(data),
@@ -561,6 +569,110 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
       ),
     );
   }
+
+  /// Asistencia de la jugadora: porcentaje, presentes, tardanzas, ausencias y excusas.
+  Widget _attendanceCard(_ProgressData data) {
+    final a = data.attendance;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Asistencia',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                Text(
+                  a.pctLabel,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Últimos 120 días · ${a.calledUp} convocatoria${a.calledUp == 1 ? '' : 's'}',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.inkSoft,
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (a.calledUp == 0)
+              const Text(
+                'Sin convocatorias registradas todavía.',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              )
+            else ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _attendancePill(
+                    'Presentes',
+                    a.present,
+                    AppColors.success,
+                    AppColors.successTint,
+                  ),
+                  _attendancePill(
+                    'Tardanzas',
+                    a.late,
+                    AppColors.warning,
+                    AppColors.warningTint,
+                  ),
+                  _attendancePill(
+                    'Ausencias',
+                    a.absent,
+                    AppColors.danger,
+                    AppColors.dangerTint,
+                  ),
+                  _attendancePill(
+                    'Con excusa',
+                    a.excused,
+                    AppColors.navy,
+                    AppColors.navyTint,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'El % de asistencia = (presentes + tardanzas) ÷ convocatorias sin excusa. Las tardanzas y ausencias quedan contadas aparte.',
+                style: TextStyle(fontSize: 12, color: AppColors.inkSoft),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _attendancePill(
+    String label,
+    int count,
+    Color color,
+    Color background,
+  ) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(
+      '$count $label',
+      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: color),
+    ),
+  );
 
   Widget _statsCard(_ProgressData data) {
     final stats = _sessionType == 'practice' ? data.practice : data.match;

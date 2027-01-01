@@ -14,6 +14,10 @@ public sealed record CreateFeeRequest(
     Guid? TeamId, string Name, string Purpose, decimal Amount, string Frequency, DateOnly StartsOn, DateOnly? EndsOn,
     decimal? GoalAmount, string? GoalDescription, string RulesText, string? DeliveryMethod, decimal? BallPrice);
 
+public sealed record UpdateFeeRequest(
+    string Name, string Purpose, decimal Amount, string Frequency, DateOnly StartsOn, DateOnly? EndsOn,
+    decimal? GoalAmount, string? GoalDescription, string? RulesText, string? DeliveryMethod, decimal? BallPrice);
+
 public sealed record AddFeeParticipantsRequest(Guid[]? PlayerIds, Guid? TeamId, string? StartMode);
 
 public sealed record ChangeRulesRequest(string RulesText);
@@ -78,6 +82,9 @@ public static class FeeEndpoints
         group.MapGet("", List);
         group.MapGet("/mine", ListMine);
         group.MapGet("/{id:guid}", Detail);
+        group.MapPatch("/{id:guid}", UpdateFee);
+        group.MapDelete("/{id:guid}", DeleteFee);
+        group.MapPost("/{id:guid}/close", CloseFee);
         group.MapGet("/{id:guid}/my", MyView);
         group.MapPost("/{id:guid}/participants", AddParticipants);
         group.MapPost("/{id:guid}/activate", Activate);
@@ -196,6 +203,130 @@ public static class FeeEndpoints
         await db.SaveChangesAsync(ct);
 
         return Results.Created($"/api/v1/fees/{fee.Id}", await BuildSummaryAsync(db, feeService, fee, ct));
+    }
+
+    // ------------------------------------------------------------------ edición, cierre y eliminación
+
+    private static async Task<IResult> UpdateFee(
+        Guid id,
+        UpdateFeeRequest req,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        FeeService feeService, IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var fee = await LoadFeeAsync(db, id, ct);
+        await RequireFeeManagerAsync(db, ac, fee, ct);
+        if (fee.Status == FeeStatus.Closed)
+        {
+            throw new ApiException(409, "La cuota está cerrada: ya no se puede editar.");
+        }
+
+        var frequency = ParseEnum<FeeFrequency>(req.Frequency, "frequency");
+        // El método de entrega y el precio del balón son opcionales: si no se envían, quedan en sus valores neutros.
+        var method = string.IsNullOrWhiteSpace(req.DeliveryMethod) ? DeliveryMethod.Manual : ParseEnum<DeliveryMethod>(req.DeliveryMethod, "deliveryMethod");
+        var now = clock.UtcNow;
+        // El monto, la frecuencia y el inicio solo se pueden cambiar mientras no haya cargos generados.
+        var allowFinancial = !await db.FeeCharges.AnyAsync(c => c.FeeId == fee.Id, ct);
+        var before = new
+        {
+            fee.Name, fee.Purpose, fee.Amount, Frequency = fee.Frequency.ToString(), fee.StartsOn, fee.EndsOn,
+            fee.GoalAmount, fee.GoalDescription, Method = fee.DeliveryMethod.ToString(), fee.BallPrice, RuleVersion = fee.RuleVersion
+        };
+
+        try
+        {
+            fee.UpdateDetails(req.Name, req.Purpose, req.Amount, frequency, req.StartsOn, req.EndsOn,
+                req.GoalAmount, req.GoalDescription, method, req.BallPrice, allowFinancial, now);
+            if (!string.IsNullOrWhiteSpace(req.RulesText) && !string.Equals(req.RulesText.Trim(), fee.RulesText, StringComparison.Ordinal))
+            {
+                fee.ChangeRules(req.RulesText, now);
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ApiException(400, "Datos de la cuota inválidos.", ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiException(409, ex.Message);
+        }
+
+        await audit.LogAsync(
+            ac.AcademyId, ac.UserId, ac.MembershipId, "fee.updated", "fee", fee.Id.ToString(),
+            before: before,
+            after: new
+            {
+                fee.Name, fee.Purpose, fee.Amount, Frequency = fee.Frequency.ToString(), fee.StartsOn, fee.EndsOn,
+                fee.GoalAmount, fee.GoalDescription, Method = fee.DeliveryMethod.ToString(), fee.BallPrice, RuleVersion = fee.RuleVersion
+            },
+            ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(await BuildSummaryAsync(db, feeService, fee, ct));
+    }
+
+    private static async Task<IResult> CloseFee(
+        Guid id,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        FeeService feeService, IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var fee = await LoadFeeAsync(db, id, ct);
+        await RequireFeeManagerAsync(db, ac, fee, ct);
+        if (fee.Status != FeeStatus.Active)
+        {
+            throw new ApiException(409, "Solo una cuota activa puede cerrarse.");
+        }
+
+        var now = clock.UtcNow;
+        fee.Close(now);
+        db.FeeEvents.Add(FeeEvent.Create(ac.AcademyId, fee.Id, "closed", "{}", ac.UserId, now));
+        await audit.LogAsync(
+            ac.AcademyId, ac.UserId, ac.MembershipId, "fee.closed", "fee", fee.Id.ToString(),
+            after: new { fee.Name }, ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(await BuildSummaryAsync(db, feeService, fee, ct));
+    }
+
+    private static async Task<IResult> DeleteFee(
+        Guid id,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var fee = await LoadFeeAsync(db, id, ct);
+        await RequireFeeManagerAsync(db, ac, fee, ct);
+
+        // Una cuota con movimientos económicos no se borra (el libro mayor es append-only): se cierra y pasa al historial.
+        var hasMovements = await db.LedgerEntries.AnyAsync(l => l.FeeId == fee.Id, ct)
+            || await db.FeeCharges.AnyAsync(c => c.FeeId == fee.Id, ct)
+            || await db.Payments.AnyAsync(p => p.FeeId == fee.Id, ct)
+            || await db.FeeDeliveries.AnyAsync(d => d.FeeId == fee.Id, ct)
+            || await db.FeeWithdrawals.AnyAsync(w => w.FeeId == fee.Id, ct);
+        if (hasMovements)
+        {
+            throw new ApiException(409, "La cuota ya tiene movimientos (cargos, pagos o entregas) y no se puede eliminar. Puedes cerrarla para enviarla al historial.");
+        }
+
+        var now = clock.UtcNow;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var participantIds = await db.FeeParticipants.Where(p => p.FeeId == fee.Id).Select(p => p.Id).ToListAsync(ct);
+        if (participantIds.Count > 0)
+        {
+            await db.FeeRuleAcceptances.Where(x => participantIds.Contains(x.FeeParticipantId)).ExecuteDeleteAsync(ct);
+        }
+
+        await db.FeeEvents.Where(x => x.FeeId == fee.Id).ExecuteDeleteAsync(ct);
+        await db.FeeLotteryDraws.Where(x => x.FeeId == fee.Id).ExecuteDeleteAsync(ct);
+        await db.FeeParticipants.Where(x => x.FeeId == fee.Id).ExecuteDeleteAsync(ct);
+
+        await audit.LogAsync(
+            ac.AcademyId, ac.UserId, ac.MembershipId, "fee.deleted", "fee", fee.Id.ToString(),
+            before: new { fee.Name, fee.Purpose, fee.Amount, Status = fee.Status.ToString(), fee.StartsOn },
+            ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
+        db.Fees.Remove(fee);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> List(

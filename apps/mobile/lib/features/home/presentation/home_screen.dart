@@ -8,6 +8,9 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/models.dart';
 import '../../../core/sync/sync_controller.dart';
 import '../../../core/utils/format.dart';
+import '../../court/presentation/add_player_sheet.dart';
+import '../../court/presentation/attendance_hub_screen.dart';
+import '../../court/presentation/attendance_screen.dart';
 import '../../court/presentation/new_session_sheet.dart';
 import '../../court/presentation/session_screen.dart';
 import '../../court/presentation/summary_screen.dart';
@@ -113,6 +116,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           index: _tab,
           children: const [
             _CourtTab(),
+            AttendanceHubScreen(),
             ProgressHubScreen(),
             FeesHubScreen(),
             NotificationsScreen(),
@@ -122,7 +126,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           selectedIndex: _tab,
           onDestinationSelected: (index) {
             setState(() => _tab = index);
-            if (index == 3) {
+            if (index == 4) {
               ref.read(notificationsControllerProvider.notifier).refresh();
             }
           },
@@ -131,6 +135,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               icon: Icon(Icons.sports_volleyball_outlined),
               selectedIcon: Icon(Icons.sports_volleyball),
               label: 'Cancha',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.how_to_reg_outlined),
+              selectedIcon: Icon(Icons.how_to_reg),
+              label: 'Asistencia',
             ),
             const NavigationDestination(
               icon: Icon(Icons.insights_outlined),
@@ -240,7 +249,35 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
       builder: (_) => NewSessionSheet(team: team),
     );
     if (sessionId == null || !mounted) return;
-    await _openSession(sessionId);
+    // Al crear la sesión se pasa primero por la asistencia: solo las presentes quedan para anotar.
+    await _openAttendance(sessionId);
+  }
+
+  Future<void> _addPlayer(TeamRow team) async {
+    final added = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => AddPlayerSheet(team: team),
+    );
+    if (added != true || !mounted) return;
+    await ref.read(syncControllerProvider.notifier).refreshAll();
+    if (!mounted) return;
+    _reload();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text('Jugadora agregada a ${team.name}.')),
+      );
+  }
+
+  Future<void> _openAttendance(String sessionId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AttendanceScreen(sessionId: sessionId),
+      ),
+    );
+    if (mounted) _reload();
   }
 
   Future<void> _openSession(String sessionId) async {
@@ -474,6 +511,15 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                               onPressed: () => _newSession(team),
                               icon: const Icon(Icons.add_circle_outline),
                               label: const Text('Nueva sesión'),
+                            ),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(52),
+                              ),
+                              onPressed: () => _addPlayer(team),
+                              icon: const Icon(Icons.person_add_alt_1),
+                              label: const Text('Agregar jugadora'),
                             ),
                           ],
                         ),

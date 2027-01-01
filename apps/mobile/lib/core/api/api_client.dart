@@ -229,6 +229,37 @@ class ApiClient {
     return resp.data!;
   }
 
+  Future<Map<String, dynamic>> attendanceStats(String playerId) async {
+    final from = DateTime.now()
+        .toUtc()
+        .subtract(const Duration(days: 120))
+        .toIso8601String();
+    final to = DateTime.now()
+        .toUtc()
+        .add(const Duration(days: 2))
+        .toIso8601String();
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/stats/players/$playerId/attendance',
+        queryParameters: {'from': from, 'to': to},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  /// Registra una jugadora nueva (y opcionalmente la asigna a un equipo).
+  Future<Map<String, dynamic>> createPlayer(Map<String, dynamic> body) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/players',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
   Future<List<dynamic>> playerGoals(String playerId) async {
     final resp = await _run(
       () => _dio.get<List<dynamic>>(
@@ -424,6 +455,36 @@ class ApiClient {
       () => _dio.post<Map<String, dynamic>>(
         '/api/v1/fees',
         data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> updateFee(
+    String feeId,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.patch<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<void> deleteFee(String feeId) async {
+    await _run(
+      () => _dio.delete<dynamic>('/api/v1/fees/$feeId', options: _options()),
+    );
+  }
+
+  Future<Map<String, dynamic>> closeFee(String feeId) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/fees/$feeId/close',
         options: _options(),
       ),
     );

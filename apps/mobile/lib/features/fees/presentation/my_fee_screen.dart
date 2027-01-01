@@ -236,13 +236,14 @@ class _MyFeeScreenState extends ConsumerState<MyFeeScreen> {
               'Inicio',
               fee.startsOn + (fee.endsOn != null ? ' · fin ${fee.endsOn}' : ''),
             ),
-            InfoRow(
-              'Entrega de balón',
-              fee.methodLabel +
-                  (fee.ballPrice != null
-                      ? ' · ${formatBalboa(fee.ballPrice)}'
-                      : ''),
-            ),
+            if (fee.isBallFee)
+              InfoRow(
+                'Entrega de balón',
+                fee.methodLabel +
+                    (fee.ballPrice != null
+                        ? ' · ${formatBalboa(fee.ballPrice)}'
+                        : ''),
+              ),
             if (fee.goalAmount != null) ...[
               const SizedBox(height: 10),
               LinearProgressIndicator(
@@ -396,21 +397,23 @@ class _MyFeeScreenState extends ConsumerState<MyFeeScreen> {
               )
             else
               for (final payment in p.payments) _paymentRow(payment),
-            const SizedBox(height: 12),
-            const Text(
-              'Entregas de balón',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-            if (p.deliveries.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 4),
-                child: Text(
-                  'Sin entregas registradas.',
-                  style: TextStyle(fontSize: 14),
-                ),
-              )
-            else
-              for (final delivery in p.deliveries) _deliveryRow(delivery),
+            if (fee.isBallFee || p.deliveries.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'Entregas de balón',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              if (p.deliveries.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    'Sin entregas registradas.',
+                    style: TextStyle(fontSize: 14),
+                  ),
+                )
+              else
+                for (final delivery in p.deliveries) _deliveryRow(delivery),
+            ],
           ],
         ),
       ),

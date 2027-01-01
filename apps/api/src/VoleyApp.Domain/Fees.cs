@@ -205,6 +205,78 @@ public sealed class Fee
         Touch(now);
     }
 
+    /// <summary>
+    /// Edita los datos de la cuota. El monto, la frecuencia y la fecha de inicio solo pueden cambiarse
+    /// mientras no existan cargos generados (allowFinancialChanges). El método de entrega y el precio
+    /// del balón son opcionales: solo aplican a cuotas de balón.
+    /// </summary>
+    public void UpdateDetails(
+        string name,
+        string purpose,
+        decimal amount,
+        FeeFrequency frequency,
+        DateOnly startsOn,
+        DateOnly? endsOn,
+        decimal? goalAmount,
+        string? goalDescription,
+        DeliveryMethod deliveryMethod,
+        decimal? ballPrice,
+        bool allowFinancialChanges,
+        DateTimeOffset now)
+    {
+        if (Status == FeeStatus.Closed)
+        {
+            throw new InvalidOperationException("La cuota está cerrada: ya no se puede editar.");
+        }
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException("El nombre de la cuota es obligatorio.", nameof(name));
+        }
+
+        if (string.IsNullOrWhiteSpace(purpose))
+        {
+            throw new ArgumentException("El propósito de la cuota es obligatorio.", nameof(purpose));
+        }
+
+        if (amount <= 0)
+        {
+            throw new ArgumentException("El monto de la cuota debe ser mayor que cero.", nameof(amount));
+        }
+
+        if (endsOn is not null && endsOn < startsOn)
+        {
+            throw new ArgumentException("La fecha de fin no puede ser anterior al inicio.", nameof(endsOn));
+        }
+
+        if (goalAmount is <= 0)
+        {
+            throw new ArgumentException("La meta de la cuota debe ser mayor que cero.", nameof(goalAmount));
+        }
+
+        if (ballPrice is <= 0)
+        {
+            throw new ArgumentException("El precio del balón debe ser mayor que cero.", nameof(ballPrice));
+        }
+
+        if (!allowFinancialChanges && (amount != Amount || frequency != Frequency || startsOn != StartsOn))
+        {
+            throw new InvalidOperationException("La cuota ya tiene cargos generados: no se pueden cambiar el monto, la frecuencia ni la fecha de inicio.");
+        }
+
+        Name = name.Trim();
+        Purpose = purpose.Trim();
+        Amount = amount;
+        Frequency = frequency;
+        StartsOn = startsOn;
+        EndsOn = endsOn;
+        GoalAmount = goalAmount;
+        GoalDescription = string.IsNullOrWhiteSpace(goalDescription) ? null : goalDescription.Trim();
+        DeliveryMethod = deliveryMethod;
+        BallPrice = ballPrice;
+        Touch(now);
+    }
+
     private void Touch(DateTimeOffset now)
     {
         UpdatedAt = now;

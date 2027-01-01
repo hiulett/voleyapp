@@ -357,3 +357,38 @@ class NotificationItem {
         readAt: json['readAt'] as String?,
       );
 }
+
+/// Estadísticas de asistencia de una jugadora (incluye tardanzas y ausencias).
+class PlayerAttendanceStats {
+  const PlayerAttendanceStats({
+    required this.attendancePct,
+    required this.present,
+    required this.late,
+    required this.absent,
+    required this.excused,
+    required this.calledUp,
+  });
+
+  final double? attendancePct;
+  final int present;
+  final int late;
+  final int absent;
+  final int excused;
+  final int calledUp;
+
+  String get pctLabel {
+    final pct = attendancePct;
+    if (pct == null) return 'Sin datos';
+    return '${pct.toStringAsFixed(1)} %';
+  }
+
+  factory PlayerAttendanceStats.fromJson(Map<String, dynamic> json) =>
+      PlayerAttendanceStats(
+        attendancePct: (json['attendancePct'] as num?)?.toDouble(),
+        present: (json['present'] as num?)?.toInt() ?? 0,
+        late: (json['late'] as num?)?.toInt() ?? 0,
+        absent: (json['absent'] as num?)?.toInt() ?? 0,
+        excused: (json['excused'] as num?)?.toInt() ?? 0,
+        calledUp: (json['calledUp'] as num?)?.toInt() ?? 0,
+      );
+}

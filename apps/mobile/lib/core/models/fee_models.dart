@@ -103,10 +103,26 @@ class FeeSummaryItem {
 
   bool get isDraft => status == 'Draft';
   bool get isActive => status == 'Active';
+  bool get isClosed => status == 'Closed';
   String get statusLabel => feeStatusLabels[status] ?? status;
   String get frequencyLabel => feeFrequencyLabels[frequency] ?? frequency;
   String get methodLabel =>
       deliveryMethodLabels[deliveryMethod] ?? deliveryMethod;
+
+  /// Solo las cuotas de balón tienen método de entrega o precio de balón.
+  /// Para las demás (transporte, uniformes, etc.) no se muestran esos campos.
+  bool get isBallFee =>
+      ballPrice != null ||
+      (deliveryMethod.isNotEmpty && deliveryMethod != 'Manual');
+
+  /// La cuota pasó al historial si está cerrada o si su fecha de fin ya pasó.
+  bool get isHistory {
+    if (isClosed) return true;
+    if (endsOn == null || endsOn!.length < 10) return false;
+    final today =
+        '${DateTime.now().year.toString().padLeft(4, '0')}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}';
+    return endsOn!.substring(0, 10).compareTo(today) < 0;
+  }
 
   double? get goalProgressPct {
     final goal = goalAmount;
@@ -503,6 +519,11 @@ class MyFeeData {
   String get frequencyLabel => feeFrequencyLabels[frequency] ?? frequency;
   String get methodLabel =>
       deliveryMethodLabels[deliveryMethod] ?? deliveryMethod;
+
+  /// Solo las cuotas de balón muestran entrega/precio de balón.
+  bool get isBallFee =>
+      ballPrice != null ||
+      (deliveryMethod.isNotEmpty && deliveryMethod != 'Manual');
 
   factory MyFeeData.fromJson(Map<String, dynamic> json) => MyFeeData(
     feeId: json['feeId'] as String,

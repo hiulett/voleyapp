@@ -6,6 +6,7 @@ import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/fee_models.dart';
 import '../../../core/utils/downloads.dart';
+import 'create_fee_screen.dart';
 import 'fee_widgets.dart';
 
 class _DetailData {
@@ -200,6 +201,86 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
       await ref.read(apiClientProvider).activateFee(widget.feeId);
       _msg('Cuota activada. Los acudientes ya pueden aceptar las reglas.');
     });
+  }
+
+  /// Solo las cuotas de balón muestran entrega, método, precio y sorteos.
+  bool _isBallFee(FeeSummaryItem fee, _DetailData data) =>
+      fee.isBallFee ||
+      data.deliveries.deliveries.isNotEmpty ||
+      data.deliveries.draws.isNotEmpty;
+
+  Future<void> _edit(FeeSummaryItem fee) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => CreateFeeScreen(fee: fee)),
+    );
+    if (saved == true) _reload();
+  }
+
+  Future<void> _closeFee(FeeSummaryItem fee) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cerrar cuota'),
+        content: Text(
+          '¿Cerrar «${fee.name}»? Pasará al historial de cuotas y ya no admitirá nuevos pagos, participantes ni cambios.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Cerrar cuota'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    await _run(() async {
+      await ref.read(apiClientProvider).closeFee(widget.feeId);
+      _msg('Cuota cerrada: ahora está en el historial.');
+    });
+  }
+
+  Future<void> _deleteFee(FeeSummaryItem fee) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Eliminar cuota'),
+        content: Text(
+          '¿Eliminar «${fee.name}»? Solo se puede eliminar si no tiene cargos, pagos ni entregas. Esta acción no se puede deshacer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.danger,
+              foregroundColor: AppColors.onPrimary,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _busy) return;
+
+    setState(() => _busy = true);
+    try {
+      await ref.read(apiClientProvider).deleteFee(widget.feeId);
+      if (!mounted) return;
+      _msg('Cuota eliminada.');
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _msg(ApiClient.messageOf(e));
+    }
   }
 
   Future<void> _changeMethod(FeeSummaryItem fee, _DetailData data) async {
@@ -1200,6 +1281,7 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
 
           final data = snapshot.data!;
           final fee = data.detail.fee;
+          final ballFee = _isBallFee(fee, data);
           return RefreshIndicator(
             onRefresh: () async {
               final future = _load();
@@ -1210,15 +1292,17 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
               padding: const EdgeInsets.all(16),
               physics: const AlwaysScrollableScrollPhysics(),
               children: [
-                _headerCard(fee),
+                _headerCard(fee, ballFee),
                 const SizedBox(height: 12),
-                _actionsCard(fee, data),
+                _actionsCard(fee, data, ballFee),
                 const SizedBox(height: 12),
                 _participantsSection(fee, data),
                 const SizedBox(height: 12),
                 _paymentsSection(fee, data),
-                const SizedBox(height: 12),
-                _deliveriesSection(fee, data),
+                if (ballFee) ...[
+                  const SizedBox(height: 12),
+                  _deliveriesSection(fee, data),
+                ],
                 const SizedBox(height: 24),
               ],
             ),
@@ -1228,7 +1312,7 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
     );
   }
 
-  Widget _headerCard(FeeSummaryItem fee) {
+  Widget _headerCard(FeeSummaryItem fee, bool ballFee) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -1287,13 +1371,14 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
               fee.startsOn + (fee.endsOn != null ? ' → ${fee.endsOn}' : ''),
             ),
             InfoRow('Reglas', 'versión ${fee.ruleVersion}'),
-            InfoRow(
-              'Entrega de balón',
-              fee.methodLabel +
-                  (fee.ballPrice != null
-                      ? ' · precio ${formatBalboa(fee.ballPrice)}'
-                      : ''),
-            ),
+            if (ballFee)
+              InfoRow(
+                'Entrega de balón',
+                fee.methodLabel +
+                    (fee.ballPrice != null
+                        ? ' · precio ${formatBalboa(fee.ballPrice)}'
+                        : ''),
+              ),
             if (fee.goalAmount != null) ...[
               InfoRow(
                 'Meta de la cuota',
@@ -1339,7 +1424,7 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
     );
   }
 
-  Widget _actionsCard(FeeSummaryItem fee, _DetailData data) {
+  Widget _actionsCard(FeeSummaryItem fee, _DetailData data, bool ballFee) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -1386,16 +1471,18 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
                     Icons.group_add_outlined,
                     () => _addParticipants(fee),
                   ),
-                  _actionTile(
-                    'Método: ${fee.methodLabel}',
-                    Icons.swap_horiz,
-                    () => _changeMethod(fee, data),
-                  ),
-                  _actionTile(
-                    'Sorteo',
-                    Icons.casino_outlined,
-                    () => _draw(fee, data),
-                  ),
+                  if (ballFee) ...[
+                    _actionTile(
+                      'Método: ${fee.methodLabel}',
+                      Icons.swap_horiz,
+                      () => _changeMethod(fee, data),
+                    ),
+                    _actionTile(
+                      'Sorteo',
+                      Icons.casino_outlined,
+                      () => _draw(fee, data),
+                    ),
+                  ],
                   _actionTile(
                     'Exportar XLSX',
                     Icons.table_view_outlined,
@@ -1410,6 +1497,37 @@ class _FeeDetailScreenState extends ConsumerState<FeeDetailScreen> {
               )
             else
               const Text('La cuota está cerrada: solo consulta y exportes.'),
+            const SizedBox(height: 12),
+            Text(
+              'Administrar cuota',
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (!fee.isClosed)
+                  _actionButton(
+                    'Editar cuota',
+                    Icons.edit_outlined,
+                    () => _edit(fee),
+                  ),
+                if (fee.isActive)
+                  _actionButton(
+                    'Cerrar cuota',
+                    Icons.lock_outline,
+                    () => _closeFee(fee),
+                  ),
+                _actionButton(
+                  'Eliminar cuota',
+                  Icons.delete_outline,
+                  () => _deleteFee(fee),
+                ),
+              ],
+            ),
           ],
         ),
       ),

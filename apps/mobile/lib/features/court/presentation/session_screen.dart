@@ -11,6 +11,7 @@ import '../../../core/models/models.dart';
 import '../../../core/stats/stats_calculator.dart';
 import '../../../core/sync/connectivity.dart';
 import '../../../core/sync/sync_controller.dart';
+import 'attendance_screen.dart';
 import 'summary_screen.dart';
 
 const _uuid = Uuid();
@@ -152,9 +153,16 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
           _fundamentalOrNull(challenge!.fundamental!) != null) {
         _activeFundamental = challenge.fundamental!;
       }
+      // La jugadora elegida debe estar entre las que se muestran (presentes si hay asistencia).
+      final strip = attendance.isNotEmpty
+          ? players.where((p) {
+              final st = attendance[p.id]?.status;
+              return st == 'Present' || st == 'Late';
+            }).toList()
+          : players;
       if (_selectedPlayerId == null ||
-          !players.any((p) => p.id == _selectedPlayerId)) {
-        _selectedPlayerId = players.isEmpty ? null : players.first.id;
+          !strip.any((p) => p.id == _selectedPlayerId)) {
+        _selectedPlayerId = strip.isEmpty ? null : strip.first.id;
       }
     });
   }
@@ -198,117 +206,26 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
         _challengeDoneFor(playerId) >= challenge.attempts;
   }
 
-  Future<void> _saveAttendanceOnly(PlayerRow player, String status) async {
-    final db = ref.read(localDbProvider);
-    final existing = _attendance[player.id];
-    if (existing == null) {
-      final id = _uuid.v4();
-      await db.upsertAttendance({
-        'id': id,
-        'sessionId': widget.sessionId,
-        'playerId': player.id,
-        'status': status,
-        'source': 'Staff',
-        'version': 0,
-      });
-      await db.enqueueMutation(
-        entity: 'attendance',
-        entityId: id,
-        op: 'upsert',
-        payload: {
-          'sessionId': widget.sessionId,
-          'playerId': player.id,
-          'status': status,
-        },
-      );
-    } else {
-      await db.upsertAttendance({
-        'id': existing.id,
-        'sessionId': widget.sessionId,
-        'playerId': player.id,
-        'status': status,
-        'note': existing.note,
-        'source': existing.source,
-        'version': existing.version,
-      });
-      await db.enqueueUpsert(
-        entity: 'attendance',
-        entityId: existing.id,
-        payload: {
-          'sessionId': widget.sessionId,
-          'playerId': player.id,
-          'status': status,
-          'note': existing.note,
-        },
-        baseVersion: existing.version > 0 ? existing.version : null,
-      );
-    }
+  /// ¿Ya se tomó asistencia en esta sesión? (cualquier marca, incluso excusas de acudiente).
+  bool get _hasAttendance => _attendance.isNotEmpty;
+
+  bool _isAttending(PlayerRow p) {
+    final status = _attendance[p.id]?.status;
+    return status == 'Present' || status == 'Late';
   }
 
-  Future<void> _setAttendance(PlayerRow player, String status) async {
-    await _saveAttendanceOnly(player, status);
-    HapticFeedback.selectionClick();
-    await _reload();
-    await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
-    _triggerSync();
-  }
+  /// Jugadoras que se muestran en la tira para anotar: solo las presentes o con tardanza.
+  /// Si todavía no se ha tomado asistencia, se muestran todas las convocadas.
+  List<PlayerRow> get _stripPlayers =>
+      _hasAttendance ? _players.where(_isAttending).toList() : _players;
 
-  Future<void> _markAllPresent() async {
-    for (final player in _players) {
-      if (_attendance[player.id]?.status == 'Present') continue;
-      await _saveAttendanceOnly(player, 'Present');
-    }
-    HapticFeedback.selectionClick();
-    await _reload();
-    await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
-    _triggerSync();
-  }
-
-  Future<void> _showAttendanceSheet(PlayerRow player) async {
-    const options = [
-      ('Present', 'Presente', Icons.check_circle_outline),
-      ('Late', 'Tarde', Icons.schedule),
-      ('Absent', 'Ausente', Icons.cancel_outlined),
-      ('Excused', 'Con excusa', Icons.assignment_outlined),
-    ];
-
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Asistencia · ${player.fullName}',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 12),
-              for (final (status, label, icon) in options)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(58),
-                    ),
-                    onPressed: () {
-                      Navigator.of(sheetContext).pop();
-                      _setAttendance(player, status);
-                    },
-                    icon: Icon(icon),
-                    label: Text(label),
-                  ),
-                ),
-            ],
-          ),
-        ),
+  Future<void> _openAttendance() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AttendanceScreen(sessionId: widget.sessionId),
       ),
     );
+    await _reload();
   }
 
   Future<void> _recordAction(
@@ -487,11 +404,14 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
       _flashTimer?.cancel();
       _flashOutcome = null;
       _flashOutcomeTimer?.cancel();
+      final strip = _stripPlayers;
       if (mode == 'player' &&
           (_selectedPlayerId == null ||
-              !_players.any((p) => p.id == _selectedPlayerId))) {
+              !strip.any((p) => p.id == _selectedPlayerId))) {
         _selectedPlayerId =
-            _playPlayerId ?? (_players.isEmpty ? null : _players.first.id);
+            _playPlayerId != null && strip.any((p) => p.id == _playPlayerId)
+            ? _playPlayerId
+            : (strip.isEmpty ? null : strip.first.id);
       }
     });
   }
@@ -790,8 +710,6 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
                   ),
                 ],
                 const SizedBox(height: 12),
-                _attendanceTile(),
-                const SizedBox(height: 8),
                 _statsTile(),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
@@ -1087,12 +1005,25 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
 
   Widget _playerStrip() {
     final pending = _pending;
+    final stripPlayers = _stripPlayers;
+    final String hint;
+    if (pending != null) {
+      hint =
+          '¿Quién hizo ${pending.fundamental.label} · ${pending.outcome.label}?';
+    } else if (!_hasAttendance) {
+      hint = 'Sin asistencia tomada · se muestran todas';
+    } else if (_mode == 'play') {
+      hint = 'Jugadoras presentes · elige primero un resultado de arriba';
+    } else {
+      hint = 'Jugadoras presentes · toca para elegir';
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: pending != null ? AppColors.primaryTint : AppColors.canvas,
         border: const Border(top: BorderSide(color: AppColors.hairline)),
       ),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1101,11 +1032,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
             children: [
               Expanded(
                 child: Text(
-                  pending != null
-                      ? '¿Quién hizo ${pending.fundamental.label} · ${pending.outcome.label}?'
-                      : (_mode == 'play'
-                            ? 'Jugadoras · elige primero un resultado de arriba'
-                            : 'Jugadoras · toca para elegir'),
+                  hint,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1126,6 +1053,21 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
                   ),
                   onPressed: () => setState(() => _pending = null),
                   child: const Text('Cancelar'),
+                )
+              else
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    foregroundColor: AppColors.ink,
+                    backgroundColor: AppColors.surface,
+                  ),
+                  onPressed: _openAttendance,
+                  icon: const Icon(Icons.how_to_reg_outlined, size: 18),
+                  label: const Text(
+                    'Asistencia',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
                 ),
             ],
           ),
@@ -1139,12 +1081,34 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                   )
+                : stripPlayers.isEmpty
+                ? Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Flexible(
+                          child: Text(
+                            'No hay jugadoras presentes.',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 44),
+                          ),
+                          onPressed: _openAttendance,
+                          child: const Text('Tomar asistencia'),
+                        ),
+                      ],
+                    ),
+                  )
                 : ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    itemCount: _players.length,
+                    itemCount: stripPlayers.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, index) =>
-                        _stripChip(_players[index]),
+                        _stripChip(stripPlayers[index]),
                   ),
           ),
         ],
@@ -1211,52 +1175,6 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
     );
   }
 
-  Widget _attendanceTile() {
-    final present = _players
-        .where((p) => _attendance[p.id]?.status == 'Present')
-        .length;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ExpansionTile(
-        shape: const Border(),
-        collapsedShape: const Border(),
-        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-        leading: const Icon(
-          Icons.how_to_reg_outlined,
-          color: AppColors.primary,
-        ),
-        title: Text(
-          'Asistencia · $present de ${_players.length} presentes',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-        ),
-        subtitle: const Text(
-          'Aparte del panel para no estorbar al anotar.',
-          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
-        ),
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
-              onPressed: _markAllPresent,
-              icon: const Icon(Icons.done_all),
-              label: const Text('Marcar todas presentes'),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final player in _players) _attendanceChip(player, true),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _statsTile() {
     final selected = _activePlayer;
     final actions = selected == null
@@ -1287,74 +1205,6 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
           style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
         ),
         children: [_LiveStats(actions: actions)],
-      ),
-    );
-  }
-
-  Widget _attendanceChip(PlayerRow player, bool isOpen) {
-    final attendance = _attendance[player.id];
-    final status = attendance?.status;
-    final Color background;
-    final Color foreground;
-    switch (status) {
-      case 'Present':
-        background = AppColors.successTint;
-        foreground = AppColors.success;
-      case 'Late':
-        background = AppColors.warningTint;
-        foreground = AppColors.warning;
-      case 'Absent':
-        background = AppColors.dangerTint;
-        foreground = AppColors.danger;
-      case 'Excused':
-        background = AppColors.navyTint;
-        foreground = AppColors.primary;
-      default:
-        background = AppColors.surface;
-        foreground = AppColors.ink;
-    }
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: isOpen ? () => _showAttendanceSheet(player) : null,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 54),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.hairline),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _JerseyBadge(player.jerseyNumber),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  player.shortName,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: foreground,
-                  ),
-                ),
-                Text(
-                  status == null
-                      ? 'Sin marcar'
-                      : (attendanceLabels[status] ?? status),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: foreground,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
       ),
     );
   }
