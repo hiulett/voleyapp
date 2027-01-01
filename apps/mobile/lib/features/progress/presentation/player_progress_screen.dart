@@ -599,6 +599,18 @@ class _PlayerProgressScreenState extends ConsumerState<PlayerProgressScreen> {
                     label: Text(entry.value),
                     selected: _indicator == entry.key,
                     onSelected: (_) => setState(() => _indicator = entry.key),
+                    showCheckmark: false,
+                    selectedColor: AppColors.ink,
+                    backgroundColor: AppColors.canvas,
+                    side: const BorderSide(color: AppColors.hairline),
+                    labelStyle: TextStyle(
+                      fontFamily: kBodyFont,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: _indicator == entry.key
+                          ? AppColors.canvas
+                          : AppColors.ink,
+                    ),
                   ),
               ],
             ),

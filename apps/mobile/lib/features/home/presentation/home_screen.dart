@@ -57,92 +57,101 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final unread = ref.watch(notificationsControllerProvider).unreadCount;
     final badgeLabel = unread > 99 ? '99+' : '$unread';
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${auth.membership?.academyName ?? ''} · ${auth.membership?.roleLabel ?? ''}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.6,
-                color: AppColors.inkSoft,
-                fontFamily: kBodyFont,
+    // Atrás del sistema: si estás en Progreso/Cuotas/Avisos vuelve a «Cancha» antes de salir de la app.
+    return PopScope(
+      canPop: _tab == 0,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _tab != 0) {
+          setState(() => _tab = 0);
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${auth.membership?.academyName ?? ''} · ${auth.membership?.roleLabel ?? ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.6,
+                  color: AppColors.inkSoft,
+                  fontFamily: kBodyFont,
+                ),
               ),
+              const Text('VoleyApp'),
+            ],
+          ),
+          actions: [
+            IconButton(
+              tooltip: 'Sincronizar ahora',
+              icon: sync.syncing
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 3),
+                    )
+                  : const Icon(Icons.sync),
+              onPressed: sync.syncing ? null : _syncNow,
             ),
-            const Text('VoleyApp'),
+            IconButton(
+              tooltip: 'Cerrar sesión',
+              icon: const Icon(Icons.logout),
+              onPressed: _logout,
+            ),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Sincronizar ahora',
-            icon: sync.syncing
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 3),
-                  )
-                : const Icon(Icons.sync),
-            onPressed: sync.syncing ? null : _syncNow,
-          ),
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            icon: const Icon(Icons.logout),
-            onPressed: _logout,
-          ),
-        ],
-      ),
-      body: IndexedStack(
-        index: _tab,
-        children: const [
-          _CourtTab(),
-          ProgressHubScreen(),
-          FeesHubScreen(),
-          NotificationsScreen(),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (index) {
-          setState(() => _tab = index);
-          if (index == 3) {
-            ref.read(notificationsControllerProvider.notifier).refresh();
-          }
-        },
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.sports_volleyball_outlined),
-            selectedIcon: Icon(Icons.sports_volleyball),
-            label: 'Cancha',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.insights_outlined),
-            selectedIcon: Icon(Icons.insights),
-            label: 'Progreso',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long),
-            label: 'Cuotas',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: unread > 0,
-              label: Text(badgeLabel),
-              child: const Icon(Icons.notifications_outlined),
+        body: IndexedStack(
+          index: _tab,
+          children: const [
+            _CourtTab(),
+            ProgressHubScreen(),
+            FeesHubScreen(),
+            NotificationsScreen(),
+          ],
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _tab,
+          onDestinationSelected: (index) {
+            setState(() => _tab = index);
+            if (index == 3) {
+              ref.read(notificationsControllerProvider.notifier).refresh();
+            }
+          },
+          destinations: [
+            const NavigationDestination(
+              icon: Icon(Icons.sports_volleyball_outlined),
+              selectedIcon: Icon(Icons.sports_volleyball),
+              label: 'Cancha',
             ),
-            selectedIcon: Badge(
-              isLabelVisible: unread > 0,
-              label: Text(badgeLabel),
-              child: const Icon(Icons.notifications),
+            const NavigationDestination(
+              icon: Icon(Icons.insights_outlined),
+              selectedIcon: Icon(Icons.insights),
+              label: 'Progreso',
             ),
-            label: 'Avisos',
-          ),
-        ],
+            const NavigationDestination(
+              icon: Icon(Icons.receipt_long_outlined),
+              selectedIcon: Icon(Icons.receipt_long),
+              label: 'Cuotas',
+            ),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: unread > 0,
+                label: Text(badgeLabel),
+                child: const Icon(Icons.notifications_outlined),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: unread > 0,
+                label: Text(badgeLabel),
+                child: const Icon(Icons.notifications),
+              ),
+              label: 'Avisos',
+            ),
+          ],
+        ),
       ),
     );
   }

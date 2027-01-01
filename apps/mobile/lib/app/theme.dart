@@ -45,6 +45,16 @@ abstract final class AppColors {
 const String kDisplayFont = 'BarlowCondensed';
 const String kBodyFont = 'DMSans';
 
+/// Texto de chips: blanco sobre tinta cuando está seleccionado; tinta sobre blanco cuando no.
+TextStyle _chipLabelStyle(Set<WidgetState> states) => TextStyle(
+  fontFamily: kBodyFont,
+  fontSize: 13,
+  fontWeight: FontWeight.w700,
+  color: states.contains(WidgetState.selected)
+      ? AppColors.canvas
+      : AppColors.ink,
+);
+
 ThemeData buildAppTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: AppColors.primary,
@@ -359,23 +369,11 @@ ThemeData buildAppTheme() {
       side: const BorderSide(color: AppColors.hairline),
       shape: const StadiumBorder(),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      labelStyle: WidgetStateTextStyle.resolveWith(
-        (states) => TextStyle(
-          fontFamily: kBodyFont,
-          fontSize: 13,
-          fontWeight: FontWeight.w700,
-          color: states.contains(WidgetState.selected)
-              ? AppColors.canvas
-              : AppColors.ink,
-        ),
-      ),
-      secondaryLabelStyle: const TextStyle(
-        fontFamily: kBodyFont,
-        fontSize: 13,
-        fontWeight: FontWeight.w700,
-        color: AppColors.canvas,
-      ),
-      checkmarkColor: AppColors.primaryTint,
+      // Ojo: en ChoiceChip el texto del chip NO seleccionado toma secondaryLabelStyle;
+      // ambos resolvers deben dar tinta oscura cuando no está seleccionado (si no, queda blanco sobre blanco).
+      labelStyle: WidgetStateTextStyle.resolveWith(_chipLabelStyle),
+      secondaryLabelStyle: WidgetStateTextStyle.resolveWith(_chipLabelStyle),
+      checkmarkColor: AppColors.canvas,
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
