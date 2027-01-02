@@ -58,18 +58,41 @@ public sealed class SessionConfiguration : IEntityTypeConfiguration<Session>
 {
     public void Configure(EntityTypeBuilder<Session> builder)
     {
-        builder.ToTable("sessions");
+        builder.ToTable("sessions", t =>
+        {
+            t.HasCheckConstraint("ck_sessions_schedule", "scheduled_end > scheduled_start");
+        });
         builder.HasKey(s => s.Id);
         builder.Property(s => s.Id).ValueGeneratedNever();
-        builder.Property(s => s.SessionType).HasConversion<string>().HasMaxLength(30).IsRequired();
         builder.Property(s => s.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
-        builder.Property(s => s.Opponent).HasMaxLength(150);
-        builder.Property(s => s.SetsJson).HasColumnType("jsonb");
+        builder.Property(s => s.Notes).HasMaxLength(1000);
         builder.Property(s => s.Version).IsConcurrencyToken();
         builder.HasOne<Team>().WithMany().HasForeignKey(s => s.TeamId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne<EventOccurrence>().WithMany().HasForeignKey(s => s.OccurrenceId).OnDelete(DeleteBehavior.SetNull);
-        builder.HasIndex(s => s.OccurrenceId).IsUnique().HasFilter("\"occurrence_id\" IS NOT NULL");
-        builder.HasIndex(s => new { s.AcademyId, s.TeamId, s.StartedAt });
+        builder.HasOne<TrainingPlan>().WithMany().HasForeignKey(s => s.PlanTemplateId).OnDelete(DeleteBehavior.SetNull);
+        builder.HasIndex(s => new { s.AcademyId, s.TeamId, s.ScheduledStart });
+        builder.HasIndex(s => new { s.AcademyId, s.Status });
+    }
+}
+
+public sealed class MatchConfiguration : IEntityTypeConfiguration<Match>
+{
+    public void Configure(EntityTypeBuilder<Match> builder)
+    {
+        builder.ToTable("matches", t =>
+        {
+            t.HasCheckConstraint("ck_matches_schedule", "scheduled_end > scheduled_start");
+        });
+        builder.HasKey(m => m.Id);
+        builder.Property(m => m.Id).ValueGeneratedNever();
+        builder.Property(m => m.Opponent).HasMaxLength(150).IsRequired();
+        builder.Property(m => m.Location).HasMaxLength(200);
+        builder.Property(m => m.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
+        builder.Property(m => m.SetsJson).HasColumnType("jsonb");
+        builder.Property(m => m.Notes).HasMaxLength(1000);
+        builder.Property(m => m.Version).IsConcurrencyToken();
+        builder.HasOne<Team>().WithMany().HasForeignKey(m => m.TeamId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(m => new { m.AcademyId, m.TeamId, m.ScheduledStart });
+        builder.HasIndex(m => new { m.AcademyId, m.Status });
     }
 }
 
@@ -77,11 +100,18 @@ public sealed class SessionPlayerConfiguration : IEntityTypeConfiguration<Sessio
 {
     public void Configure(EntityTypeBuilder<SessionPlayer> builder)
     {
-        builder.ToTable("session_players");
-        builder.HasKey(p => new { p.SessionId, p.PlayerId });
+        builder.ToTable("session_players", t =>
+        {
+            t.HasCheckConstraint("ck_session_players_activity", "(session_id IS NOT NULL) <> (match_id IS NOT NULL)");
+        });
+        builder.HasKey(p => p.Id);
+        builder.Property(p => p.Id).ValueGeneratedNever();
         builder.Property(p => p.Version).IsConcurrencyToken();
         builder.HasOne<Session>().WithMany().HasForeignKey(p => p.SessionId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<Match>().WithMany().HasForeignKey(p => p.MatchId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<Player>().WithMany().HasForeignKey(p => p.PlayerId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(p => new { p.SessionId, p.PlayerId }).IsUnique().HasFilter("\"session_id\" IS NOT NULL");
+        builder.HasIndex(p => new { p.MatchId, p.PlayerId }).IsUnique().HasFilter("\"match_id\" IS NOT NULL");
         builder.HasIndex(p => new { p.AcademyId, p.PlayerId });
     }
 }
@@ -90,7 +120,10 @@ public sealed class AttendanceConfiguration : IEntityTypeConfiguration<Attendanc
 {
     public void Configure(EntityTypeBuilder<Attendance> builder)
     {
-        builder.ToTable("attendance");
+        builder.ToTable("attendance", t =>
+        {
+            t.HasCheckConstraint("ck_attendance_activity", "(session_id IS NOT NULL) <> (match_id IS NOT NULL)");
+        });
         builder.HasKey(a => a.Id);
         builder.Property(a => a.Id).ValueGeneratedNever();
         builder.Property(a => a.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
@@ -98,8 +131,10 @@ public sealed class AttendanceConfiguration : IEntityTypeConfiguration<Attendanc
         builder.Property(a => a.Note).HasMaxLength(500);
         builder.Property(a => a.Version).IsConcurrencyToken();
         builder.HasOne<Session>().WithMany().HasForeignKey(a => a.SessionId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<Match>().WithMany().HasForeignKey(a => a.MatchId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<Player>().WithMany().HasForeignKey(a => a.PlayerId).OnDelete(DeleteBehavior.Cascade);
-        builder.HasIndex(a => new { a.SessionId, a.PlayerId }).IsUnique();
+        builder.HasIndex(a => new { a.SessionId, a.PlayerId }).IsUnique().HasFilter("\"session_id\" IS NOT NULL");
+        builder.HasIndex(a => new { a.MatchId, a.PlayerId }).IsUnique().HasFilter("\"match_id\" IS NOT NULL");
         builder.HasIndex(a => new { a.AcademyId, a.PlayerId });
     }
 }
@@ -124,15 +159,23 @@ public sealed class ActionEntryConfiguration : IEntityTypeConfiguration<ActionEn
 {
     public void Configure(EntityTypeBuilder<ActionEntry> builder)
     {
-        builder.ToTable("action_entries");
+        builder.ToTable("action_entries", t =>
+        {
+            t.HasCheckConstraint("ck_action_entries_activity", "(session_id IS NOT NULL) <> (match_id IS NOT NULL)");
+            t.HasCheckConstraint("ck_action_entries_challenge_scope", "session_plan_item_id IS NULL OR (session_id IS NOT NULL AND match_id IS NULL)");
+        });
         builder.HasKey(a => a.Id);
         builder.Property(a => a.Id).ValueGeneratedNever();
         builder.Property(a => a.Fundamental).HasConversion<string>().HasMaxLength(20).IsRequired();
         builder.Property(a => a.Zone).HasMaxLength(30);
         builder.Property(a => a.VoidReason).HasMaxLength(300);
         builder.HasOne<Session>().WithMany().HasForeignKey(a => a.SessionId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<Match>().WithMany().HasForeignKey(a => a.MatchId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<SessionPlanItem>().WithMany().HasForeignKey(a => a.SessionPlanItemId).OnDelete(DeleteBehavior.SetNull);
         builder.HasOne<Player>().WithMany().HasForeignKey(a => a.PlayerId).OnDelete(DeleteBehavior.Restrict);
         builder.HasIndex(a => new { a.AcademyId, a.SessionId });
+        builder.HasIndex(a => new { a.AcademyId, a.MatchId });
+        builder.HasIndex(a => a.SessionPlanItemId);
         builder.HasIndex(a => new { a.AcademyId, a.PlayerId });
         builder.HasIndex(a => a.ClientMutationId).IsUnique().HasFilter("\"client_mutation_id\" IS NOT NULL");
     }
@@ -142,12 +185,19 @@ public sealed class EffortEntryConfiguration : IEntityTypeConfiguration<EffortEn
 {
     public void Configure(EntityTypeBuilder<EffortEntry> builder)
     {
-        builder.ToTable("effort_entries");
-        builder.HasKey(e => new { e.SessionId, e.PlayerId });
+        builder.ToTable("effort_entries", t =>
+        {
+            t.HasCheckConstraint("ck_effort_entries_effort", "effort BETWEEN 1 AND 10");
+            t.HasCheckConstraint("ck_effort_entries_activity", "(session_id IS NOT NULL) <> (match_id IS NOT NULL)");
+        });
+        builder.HasKey(e => e.Id);
+        builder.Property(e => e.Id).ValueGeneratedNever();
         builder.Property(e => e.Version).IsConcurrencyToken();
-        builder.ToTable(t => t.HasCheckConstraint("ck_effort_entries_effort", "effort BETWEEN 1 AND 10"));
         builder.HasOne<Session>().WithMany().HasForeignKey(e => e.SessionId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<Match>().WithMany().HasForeignKey(e => e.MatchId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<Player>().WithMany().HasForeignKey(e => e.PlayerId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(e => new { e.SessionId, e.PlayerId }).IsUnique().HasFilter("\"session_id\" IS NOT NULL");
+        builder.HasIndex(e => new { e.MatchId, e.PlayerId }).IsUnique().HasFilter("\"match_id\" IS NOT NULL");
         builder.HasIndex(e => new { e.AcademyId, e.PlayerId });
     }
 }

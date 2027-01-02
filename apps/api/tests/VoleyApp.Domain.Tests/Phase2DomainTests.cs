@@ -83,52 +83,81 @@ public sealed class SessionDomainTests
     private static readonly DateTimeOffset Now = new(2026, 12, 31, 15, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public void Reto_medible_exige_definicion()
+    public void Sesion_programada_se_inicia_y_cierra()
     {
         Assert.Throws<ArgumentException>(() =>
-            Session.Create(Guid.NewGuid(), Guid.NewGuid(), null, SessionType.MeasurableChallenge, Now, Guid.NewGuid(), Now));
-    }
+            Session.Create(Guid.NewGuid(), Guid.NewGuid(), Now, Now, false, null, null, Guid.NewGuid(), Now));
 
-    [Fact]
-    public void Close_y_Reopen_controlan_el_ciclo_de_la_sesion()
-    {
-        var session = Session.Create(Guid.NewGuid(), Guid.NewGuid(), null, SessionType.PracticeFree, Now, Guid.NewGuid(), Now, id: Guid.NewGuid());
-        Assert.Equal(SessionStatus.Open, session.Status);
+        var session = Session.Create(Guid.NewGuid(), Guid.NewGuid(), Now.AddDays(1), Now.AddDays(1).AddHours(2), false, "Llevar balones", null, Guid.NewGuid(), Now, id: Guid.NewGuid());
+        Assert.Equal(SessionStatus.Planned, session.Status);
+        Assert.Null(session.StartedAt);
+        Assert.Throws<InvalidOperationException>(() => session.Close(Guid.NewGuid(), Now));
 
-        session.Close(Guid.NewGuid(), Now.AddHours(1));
-        Assert.Equal(SessionStatus.Closed, session.Status);
+        session.Start(Now.AddDays(1));
+        Assert.Equal(SessionStatus.InProgress, session.Status);
+        Assert.NotNull(session.StartedAt);
+
+        session.Close(Guid.NewGuid(), Now.AddDays(1).AddHours(2));
+        Assert.Equal(SessionStatus.Completed, session.Status);
         Assert.NotNull(session.ClosedAt);
-        Assert.Throws<InvalidOperationException>(() => session.Close(Guid.NewGuid(), Now.AddHours(2)));
+        Assert.Throws<InvalidOperationException>(() => session.Close(Guid.NewGuid(), Now.AddDays(1).AddHours(3)));
 
-        session.Reopen(Now.AddHours(3));
-        Assert.Equal(SessionStatus.Open, session.Status);
+        session.Reopen(Now.AddDays(2));
+        Assert.Equal(SessionStatus.InProgress, session.Status);
         Assert.Null(session.ClosedAt);
 
-        session.Close(Guid.NewGuid(), Now.AddHours(4));
-        Assert.Equal(SessionStatus.Closed, session.Status);
+        session.Close(Guid.NewGuid(), Now.AddDays(2).AddHours(1));
+        Assert.Equal(SessionStatus.Completed, session.Status);
     }
 
     [Fact]
-    public void SetMatchDetails_solo_aplica_a_partidos()
+    public void Sesion_para_ahora_queda_en_curso_y_se_puede_cancelar_si_esta_programada()
     {
-        var practice = Session.Create(Guid.NewGuid(), Guid.NewGuid(), null, SessionType.PracticeFree, Now, Guid.NewGuid(), Now);
-        Assert.Throws<InvalidOperationException>(() => practice.SetMatchDetails("Rival", "[]", 3, 1, Now));
+        var nowSession = Session.Create(Guid.NewGuid(), Guid.NewGuid(), Now, Now.AddMinutes(90), true, null, null, Guid.NewGuid(), Now);
+        Assert.Equal(SessionStatus.InProgress, nowSession.Status);
+        Assert.Throws<InvalidOperationException>(() => nowSession.Cancel(Now));
 
-        var match = Session.Create(Guid.NewGuid(), Guid.NewGuid(), null, SessionType.Match, Now, Guid.NewGuid(), Now);
-        match.SetMatchDetails("Rival FC", "[25-20,25-18]", 3, 0, Now.AddHours(1));
+        var planned = Session.Create(Guid.NewGuid(), Guid.NewGuid(), Now.AddDays(2), Now.AddDays(2).AddHours(1), false, null, null, Guid.NewGuid(), Now);
+        planned.Cancel(Now);
+        Assert.Equal(SessionStatus.Cancelled, planned.Status);
+        Assert.Throws<InvalidOperationException>(() => planned.Start(Now));
+    }
+
+    [Fact]
+    public void Partido_es_entidad_propia_con_rival_marcador_y_ciclo()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            Match.Create(Guid.NewGuid(), Guid.NewGuid(), " ", null, Now, Now.AddHours(2), false, null, Guid.NewGuid(), Now));
+
+        var match = Match.Create(Guid.NewGuid(), Guid.NewGuid(), "Rival FC", "Cancha 1", Now.AddDays(3), Now.AddDays(3).AddHours(2), false, null, Guid.NewGuid(), Now);
+        Assert.Equal(MatchStatus.Planned, match.Status);
+
+        match.Start(Now.AddDays(3));
+        Assert.Equal(MatchStatus.InProgress, match.Status);
+        match.UpdateDetails("Rival FC", "Cancha 1", Now.AddDays(3), Now.AddDays(3).AddHours(2), null, "[[25,20],[25,18]]", 3, 0, Now.AddDays(3).AddHours(1));
         Assert.Equal("Rival FC", match.Opponent);
         Assert.Equal(3, match.TeamScore);
+        match.Close(Guid.NewGuid(), Now.AddDays(3).AddHours(2));
+        Assert.Equal(MatchStatus.Played, match.Status);
+        match.Reopen(Now.AddDays(3).AddHours(3));
+        Assert.Equal(MatchStatus.InProgress, match.Status);
     }
 
     [Fact]
     public void ActionEntry_valida_la_escala_por_fundamento_y_se_anula_una_sola_vez()
     {
-        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Fundamental.Serve, 5, null, Now, Guid.NewGuid(), Now));
-        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Fundamental.Reception, 4, null, Now, Guid.NewGuid(), Now));
-        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Fundamental.Defense, 2, null, Now, Guid.NewGuid(), Now));
-        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Fundamental.Attack, -1, null, Now, Guid.NewGuid(), Now));
+        var academy = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+        var playerId = Guid.NewGuid();
+        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), academy, sessionId, null, null, playerId, Fundamental.Serve, 5, null, Now, Guid.NewGuid(), Now));
+        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), academy, sessionId, null, null, playerId, Fundamental.Reception, 4, null, Now, Guid.NewGuid(), Now));
+        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), academy, sessionId, null, null, playerId, Fundamental.Defense, 2, null, Now, Guid.NewGuid(), Now));
+        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), academy, sessionId, null, null, playerId, Fundamental.Attack, -1, null, Now, Guid.NewGuid(), Now));
+        // Debe pertenecer a una práctica o a un partido (exactamente uno).
+        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), academy, null, null, null, playerId, Fundamental.Serve, 4, null, Now, Guid.NewGuid(), Now));
+        Assert.Throws<ArgumentException>(() => ActionEntry.Create(Guid.NewGuid(), academy, sessionId, Guid.NewGuid(), null, playerId, Fundamental.Serve, 4, null, Now, Guid.NewGuid(), Now));
 
-        var entry = ActionEntry.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Fundamental.Serve, 4, "Zona 1", Now, Guid.NewGuid(), Now);
+        var entry = ActionEntry.Create(Guid.NewGuid(), academy, sessionId, null, null, playerId, Fundamental.Serve, 4, "Zona 1", Now, Guid.NewGuid(), Now);
         var voidedAt = Now.AddMinutes(1);
         entry.Void(Guid.NewGuid(), "mal tipeada", voidedAt);
         Assert.Equal(voidedAt, entry.VoidedAt);
@@ -143,10 +172,13 @@ public sealed class SessionDomainTests
     [Fact]
     public void EffortEntry_exige_rango_1_a_10()
     {
-        Assert.Throws<ArgumentException>(() => EffortEntry.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 0, Guid.NewGuid(), Now));
-        Assert.Throws<ArgumentException>(() => EffortEntry.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 11, Guid.NewGuid(), Now));
+        var academy = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+        var playerId = Guid.NewGuid();
+        Assert.Throws<ArgumentException>(() => EffortEntry.Create(academy, sessionId, null, playerId, 0, Guid.NewGuid(), Now));
+        Assert.Throws<ArgumentException>(() => EffortEntry.Create(academy, sessionId, null, playerId, 11, Guid.NewGuid(), Now));
 
-        var effort = EffortEntry.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 7, Guid.NewGuid(), Now);
+        var effort = EffortEntry.Create(academy, sessionId, null, playerId, 7, Guid.NewGuid(), Now);
         effort.Update(8, Guid.NewGuid(), Now.AddMinutes(1));
         Assert.Equal(8, effort.Effort);
         Assert.Equal(2, effort.Version);
@@ -157,13 +189,17 @@ public sealed class SessionDomainTests
     [Fact]
     public void Convocatoria_llamada_cambia_version()
     {
-        var sp = SessionPlayer.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var sp = SessionPlayer.CreateForSession(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         Assert.True(sp.CalledUp);
         sp.SetCalledUp(false);
         Assert.False(sp.CalledUp);
         Assert.Equal(2, sp.Version);
         sp.SetCalledUp(false);
         Assert.Equal(2, sp.Version);
+
+        var forMatch = SessionPlayer.CreateForMatch(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        Assert.Null(forMatch.SessionId);
+        Assert.NotNull(forMatch.MatchId);
     }
 }
 

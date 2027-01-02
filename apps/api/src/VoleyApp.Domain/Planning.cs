@@ -1,13 +1,18 @@
 namespace VoleyApp.Domain;
 
-/// <summary>Actividad a la que está orientado un plan de entrenamiento.</summary>
+/// <summary>Tipo de práctica al que está orientada una plantilla de plan (los partidos no llevan plan).</summary>
 public enum PlanActivity
 {
     Training,
     PracticeFree,
     Individual,
-    Match,
     MeasurableChallenge
+}
+
+public enum PlanItemKind
+{
+    Exercise,
+    Challenge
 }
 
 public enum PlanItemStatus
@@ -161,8 +166,8 @@ public sealed class Drill
 }
 
 /// <summary>
-/// Plantilla de plan de entrenamiento reutilizable (se crea días antes y se aplica a una o varias sesiones).
-/// El tipo de actividad indica en qué sesiones se puede usar.
+/// Plantilla de práctica reutilizable (se crea días antes y se aplica a una o varias sesiones).
+/// Contiene ejercicios y, opcionalmente, bloques de retos medibles.
 /// </summary>
 public sealed class TrainingPlan
 {
@@ -173,7 +178,6 @@ public sealed class TrainingPlan
     public PlanActivity Activity { get; private set; }
     public string? Description { get; private set; }
     public int? TargetMinutes { get; private set; }
-    public Guid? ChallengeDefinitionId { get; private set; }
     public bool IsActive { get; private set; }
     public Guid CreatedByUserId { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
@@ -191,11 +195,10 @@ public sealed class TrainingPlan
         PlanActivity activity,
         string? description,
         int? targetMinutes,
-        Guid? challengeDefinitionId,
         Guid createdByUserId,
         DateTimeOffset now)
     {
-        Validate(name, activity, description, targetMinutes, challengeDefinitionId);
+        Validate(name, activity, description, targetMinutes);
         return new TrainingPlan
         {
             Id = Guid.CreateVersion7(now),
@@ -205,7 +208,6 @@ public sealed class TrainingPlan
             Activity = activity,
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
             TargetMinutes = targetMinutes,
-            ChallengeDefinitionId = activity == PlanActivity.MeasurableChallenge ? challengeDefinitionId : null,
             IsActive = true,
             CreatedByUserId = createdByUserId,
             CreatedAt = now,
@@ -220,16 +222,14 @@ public sealed class TrainingPlan
         PlanActivity activity,
         string? description,
         int? targetMinutes,
-        Guid? challengeDefinitionId,
         DateTimeOffset now)
     {
-        Validate(name, activity, description, targetMinutes, challengeDefinitionId);
+        Validate(name, activity, description, targetMinutes);
         TeamId = teamId;
         Name = name.Trim();
         Activity = activity;
         Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         TargetMinutes = targetMinutes;
-        ChallengeDefinitionId = activity == PlanActivity.MeasurableChallenge ? challengeDefinitionId : null;
         Touch(now);
     }
 
@@ -250,7 +250,7 @@ public sealed class TrainingPlan
         Version++;
     }
 
-    private static void Validate(string name, PlanActivity activity, string? description, int? targetMinutes, Guid? challengeDefinitionId)
+    private static void Validate(string name, PlanActivity activity, string? description, int? targetMinutes)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -262,6 +262,11 @@ public sealed class TrainingPlan
             throw new ArgumentException("El nombre del plan no puede superar 150 caracteres.", nameof(name));
         }
 
+        if (!Enum.IsDefined(activity))
+        {
+            throw new ArgumentException("Actividad del plan inválida.", nameof(activity));
+        }
+
         if (description is not null && description.Trim().Length > 1000)
         {
             throw new ArgumentException("La descripción del plan no puede superar 1000 caracteres.", nameof(description));
@@ -271,21 +276,18 @@ public sealed class TrainingPlan
         {
             throw new ArgumentException("La duración objetivo debe estar entre 1 y 1440 minutos.", nameof(targetMinutes));
         }
-
-        if (activity == PlanActivity.MeasurableChallenge && challengeDefinitionId is null)
-        {
-            throw new ArgumentException("Un plan de reto medible debe indicar la definición del reto.", nameof(challengeDefinitionId));
-        }
     }
 }
 
-/// <summary>Ejercicio dentro de una plantilla de plan.</summary>
+/// <summary>Bloque dentro de una plantilla de plan: un ejercicio de la biblioteca o un reto medible.</summary>
 public sealed class TrainingPlanItem
 {
     public Guid Id { get; private set; }
     public Guid AcademyId { get; private set; }
     public Guid PlanId { get; private set; }
+    public PlanItemKind Kind { get; private set; }
     public Guid? DrillId { get; private set; }
+    public Guid? ChallengeDefinitionId { get; private set; }
     public string Name { get; private set; } = string.Empty;
     public string? Description { get; private set; }
     public int DurationSeconds { get; private set; }
@@ -302,7 +304,9 @@ public sealed class TrainingPlanItem
     public static TrainingPlanItem Create(
         Guid academyId,
         Guid planId,
+        PlanItemKind kind,
         Guid? drillId,
+        Guid? challengeDefinitionId,
         string name,
         string? description,
         int durationSeconds,
@@ -311,13 +315,15 @@ public sealed class TrainingPlanItem
         int sortOrder,
         DateTimeOffset now)
     {
-        ValidateItem(name, durationSeconds, restSeconds, sets);
+        ValidateItem(kind, name, durationSeconds, restSeconds, sets, challengeDefinitionId);
         return new TrainingPlanItem
         {
             Id = Guid.CreateVersion7(now),
             AcademyId = academyId,
             PlanId = planId,
-            DrillId = drillId,
+            Kind = kind,
+            DrillId = kind == PlanItemKind.Exercise ? drillId : null,
+            ChallengeDefinitionId = kind == PlanItemKind.Challenge ? challengeDefinitionId : null,
             Name = name.Trim(),
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
             DurationSeconds = durationSeconds,
@@ -329,16 +335,26 @@ public sealed class TrainingPlanItem
         };
     }
 
-    internal static void ValidateItem(string name, int durationSeconds, int restSeconds, int sets)
+    internal static void ValidateItem(PlanItemKind kind, string name, int durationSeconds, int restSeconds, int sets, Guid? challengeDefinitionId)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
-            throw new ArgumentException("El nombre del ejercicio del plan es obligatorio.", nameof(name));
+            throw new ArgumentException(kind == PlanItemKind.Challenge ? "El nombre del reto es obligatorio." : "El nombre del ejercicio del plan es obligatorio.", nameof(name));
         }
 
-        if (durationSeconds is < 1 or > 36000)
+        if (name.Trim().Length > 150)
         {
-            throw new ArgumentException("La duración debe estar entre 1 segundo y 10 horas.", nameof(durationSeconds));
+            throw new ArgumentException("El nombre no puede superar 150 caracteres.", nameof(name));
+        }
+
+        if (kind == PlanItemKind.Challenge && challengeDefinitionId is null)
+        {
+            throw new ArgumentException("El bloque de reto debe indicar la definición del reto.", nameof(challengeDefinitionId));
+        }
+
+        if (durationSeconds is < 0 or > 36000 || (kind == PlanItemKind.Exercise && durationSeconds < 1))
+        {
+            throw new ArgumentException("La duración debe estar entre 1 segundo y 10 horas (los retos admiten 0 para no cronometrar).", nameof(durationSeconds));
         }
 
         if (restSeconds is < 0 or > 3600)
@@ -354,7 +370,8 @@ public sealed class TrainingPlanItem
 }
 
 /// <summary>
-/// Ejercicio dentro de la ejecución de una sesión (copia de la plantilla o armado en el momento).
+/// Bloque dentro de la ejecución de una sesión (copia de la plantilla o armado en el momento).
+/// Puede ser un ejercicio o un reto medible (con su definición y, opcionalmente, limitado a algunas jugadoras).
 /// Guarda también el estado de ejecución para el temporizador (trabajo y descanso).
 /// </summary>
 public sealed class SessionPlanItem
@@ -362,7 +379,9 @@ public sealed class SessionPlanItem
     public Guid Id { get; private set; }
     public Guid AcademyId { get; private set; }
     public Guid SessionId { get; private set; }
+    public PlanItemKind Kind { get; private set; }
     public Guid? DrillId { get; private set; }
+    public Guid? ChallengeDefinitionId { get; private set; }
     public string Name { get; private set; } = string.Empty;
     public string? Description { get; private set; }
     public int DurationSeconds { get; private set; }
@@ -383,7 +402,9 @@ public sealed class SessionPlanItem
     public static SessionPlanItem Create(
         Guid academyId,
         Guid sessionId,
+        PlanItemKind kind,
         Guid? drillId,
+        Guid? challengeDefinitionId,
         string name,
         string? description,
         int durationSeconds,
@@ -392,13 +413,15 @@ public sealed class SessionPlanItem
         int sortOrder,
         DateTimeOffset now)
     {
-        TrainingPlanItem.ValidateItem(name, durationSeconds, restSeconds, sets);
+        TrainingPlanItem.ValidateItem(kind, name, durationSeconds, restSeconds, sets, challengeDefinitionId);
         return new SessionPlanItem
         {
             Id = Guid.CreateVersion7(now),
             AcademyId = academyId,
             SessionId = sessionId,
-            DrillId = drillId,
+            Kind = kind,
+            DrillId = kind == PlanItemKind.Exercise ? drillId : null,
+            ChallengeDefinitionId = kind == PlanItemKind.Challenge ? challengeDefinitionId : null,
             Name = name.Trim(),
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
             DurationSeconds = durationSeconds,
@@ -413,7 +436,7 @@ public sealed class SessionPlanItem
 
     public void UpdateDetails(string name, string? description, int durationSeconds, int restSeconds, int sets, int sortOrder, DateTimeOffset now)
     {
-        TrainingPlanItem.ValidateItem(name, durationSeconds, restSeconds, sets);
+        TrainingPlanItem.ValidateItem(Kind, name, durationSeconds, restSeconds, sets, ChallengeDefinitionId);
         Name = name.Trim();
         Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         DurationSeconds = durationSeconds;
@@ -423,7 +446,7 @@ public sealed class SessionPlanItem
         UpdatedAt = now;
     }
 
-    /// <summary>Registra el resultado de ejecutar el ejercicio con el temporizador.</summary>
+    /// <summary>Registra el resultado de ejecutar el bloque con el temporizador.</summary>
     public void MarkRun(PlanItemStatus status, DateTimeOffset? startedAt, DateTimeOffset? completedAt, int? elapsedSeconds, DateTimeOffset now)
     {
         Status = status;
@@ -432,4 +455,26 @@ public sealed class SessionPlanItem
         ElapsedSeconds = elapsedSeconds is < 0 ? 0 : elapsedSeconds;
         UpdatedAt = now;
     }
+}
+
+/// <summary>
+/// Restricción de un bloque de reto dentro de la sesión: si hay filas, el reto aplica solo a esas jugadoras.
+/// Si no hay filas, el reto aplica a todas las presentes/convocadas.
+/// </summary>
+public sealed class SessionPlanItemPlayer
+{
+    public Guid SessionPlanItemId { get; private set; }
+    public Guid PlayerId { get; private set; }
+    public Guid AcademyId { get; private set; }
+
+    private SessionPlanItemPlayer()
+    {
+    }
+
+    public static SessionPlanItemPlayer Create(Guid academyId, Guid sessionPlanItemId, Guid playerId) => new()
+    {
+        AcademyId = academyId,
+        SessionPlanItemId = sessionPlanItemId,
+        PlayerId = playerId
+    };
 }

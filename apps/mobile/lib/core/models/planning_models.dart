@@ -1,20 +1,18 @@
-/// Modelos del planificador de entrenamientos: biblioteca de ejercicios, plantillas de plan,
-/// plan de sesión con ejecución (temporizador) y horario semanal.
+/// Modelos de planificación: biblioteca de ejercicios, retos medibles, plantillas de práctica,
+/// plan de sesión con ejecución (temporizador) y retos dentro de la práctica.
 library;
 
 const Map<String, String> planActivityLabels = {
   'Training': 'Entrenamiento',
   'PracticeFree': 'Práctica libre',
   'Individual': 'Ejercicio individual',
-  'Match': 'Partido',
-  'MeasurableChallenge': 'Reto medible',
+  'MeasurableChallenge': 'Práctica con retos',
 };
 
 const List<String> planActivityOrder = [
   'Training',
   'PracticeFree',
   'Individual',
-  'Match',
   'MeasurableChallenge',
 ];
 
@@ -72,21 +70,24 @@ String formatWorkRest({
   return parts.join(' · ');
 }
 
-/// Tiempo total previsto de un ejercicio: series × (trabajo + descanso).
+/// Tiempo total previsto de un bloque: series × (trabajo + descanso).
 int itemTotalSeconds(int durationSeconds, int restSeconds, int sets) =>
     sets * (durationSeconds + restSeconds);
 
-String formatRecurrenceDays(List<int> days) {
-  const names = {
-    1: 'Lun',
-    2: 'Mar',
-    3: 'Mié',
-    4: 'Jue',
-    5: 'Vie',
-    6: 'Sáb',
-    7: 'Dom',
-  };
-  return days.map((d) => names[d] ?? d.toString()).join(', ');
+/// Descripción corta de un bloque del plan (ejercicio o reto).
+String formatPlanItemSummary(PlanItem item) {
+  if (item.isChallenge) {
+    final parts = <String>[
+      'Reto',
+      if (item.challengeAttempts != null)
+        '${item.challengeAttempts} intento${item.challengeAttempts == 1 ? '' : 's'}',
+      if (item.durationSeconds > 0) formatClock(item.durationSeconds),
+      if (item.restrictedPlayerIds.isNotEmpty)
+        'solo ${item.restrictedPlayerIds.length} jugadora${item.restrictedPlayerIds.length == 1 ? '' : 's'}',
+    ];
+    return parts.join(' · ');
+  }
+  return '${formatWorkRest(durationSeconds: item.durationSeconds, restSeconds: item.restSeconds, sets: item.sets)} · total ${formatClock(item.totalSeconds)}';
 }
 
 class DrillItem {
@@ -145,11 +146,16 @@ class DrillItem {
   );
 }
 
-/// Ejercicio de un plan: sirve para plantillas, para el plan de una sesión y para su ejecución.
+/// Bloque de un plan: sirve para plantillas, para el plan de una sesión y para su ejecución.
+/// [kind] es 'Exercise' (ejercicio) o 'Challenge' (reto medible dentro de la práctica).
 class PlanItem {
   const PlanItem({
     this.id,
     this.drillId,
+    this.kind = 'Exercise',
+    this.challengeDefinitionId,
+    this.challengeAttempts,
+    this.restrictedPlayerIds = const [],
     required this.name,
     this.description,
     required this.durationSeconds,
@@ -163,6 +169,12 @@ class PlanItem {
 
   final String? id;
   final String? drillId;
+  final String kind;
+  final String? challengeDefinitionId;
+  final int? challengeAttempts;
+
+  /// Jugadoras a las que aplica el reto. Vacío = todas las presentes.
+  final List<String> restrictedPlayerIds;
   final String name;
   final String? description;
   final int durationSeconds;
@@ -173,6 +185,8 @@ class PlanItem {
   final String? completedAt;
   final int? elapsedSeconds;
 
+  bool get isChallenge => kind == 'Challenge';
+  bool get isExercise => kind != 'Challenge';
   bool get isDone => status == 'Done';
   bool get isSkipped => status == 'Skipped';
   bool get isPending => !isDone && !isSkipped;
@@ -181,6 +195,10 @@ class PlanItem {
   PlanItem copyWith({
     String? id,
     String? drillId,
+    String? kind,
+    String? challengeDefinitionId,
+    int? challengeAttempts,
+    List<String>? restrictedPlayerIds,
     String? name,
     String? description,
     int? durationSeconds,
@@ -195,6 +213,10 @@ class PlanItem {
   }) => PlanItem(
     id: id ?? this.id,
     drillId: drillId ?? this.drillId,
+    kind: kind ?? this.kind,
+    challengeDefinitionId: challengeDefinitionId ?? this.challengeDefinitionId,
+    challengeAttempts: challengeAttempts ?? this.challengeAttempts,
+    restrictedPlayerIds: restrictedPlayerIds ?? this.restrictedPlayerIds,
     name: name ?? this.name,
     description: clearDescription ? null : (description ?? this.description),
     durationSeconds: durationSeconds ?? this.durationSeconds,
@@ -209,6 +231,12 @@ class PlanItem {
   factory PlanItem.fromJson(Map<String, dynamic> json) => PlanItem(
     id: json['id'] as String?,
     drillId: json['drillId'] as String?,
+    kind: (json['kind'] as String?) ?? 'Exercise',
+    challengeDefinitionId: json['challengeDefinitionId'] as String?,
+    challengeAttempts: (json['challengeAttempts'] as num?)?.toInt(),
+    restrictedPlayerIds: ((json['restrictedPlayerIds'] as List?) ?? const [])
+        .map((e) => e.toString())
+        .toList(),
     name: (json['name'] as String?) ?? '',
     description: json['description'] as String?,
     durationSeconds:
@@ -231,8 +259,29 @@ class PlanItem {
     sets: drill.sets,
   );
 
+  factory PlanItem.fromChallenge({
+    required String challengeDefinitionId,
+    required String name,
+    String? protocol,
+    int? attempts,
+    int durationSeconds = 0,
+  }) => PlanItem(
+    kind: 'Challenge',
+    challengeDefinitionId: challengeDefinitionId,
+    challengeAttempts: attempts,
+    name: name,
+    description: protocol,
+    durationSeconds: durationSeconds,
+    restSeconds: 0,
+    sets: 1,
+  );
+
   Map<String, dynamic> toInputJson() => {
+    'id': id,
     'drillId': drillId,
+    'kind': kind,
+    'challengeDefinitionId': challengeDefinitionId,
+    'restrictedPlayerIds': restrictedPlayerIds,
     'name': name,
     'description': description,
     'durationSeconds': durationSeconds,
@@ -248,10 +297,10 @@ class TrainingPlanSummary {
     required this.activity,
     required this.totalSeconds,
     required this.itemCount,
+    this.challengeCount = 0,
     this.teamId,
     this.description,
     this.targetMinutes,
-    this.challengeDefinitionId,
   });
 
   final String id;
@@ -260,9 +309,12 @@ class TrainingPlanSummary {
   final String activity;
   final String? description;
   final int? targetMinutes;
-  final String? challengeDefinitionId;
   final int totalSeconds;
   final int itemCount;
+  final int challengeCount;
+
+  int get exerciseCount =>
+      itemCount - challengeCount > 0 ? itemCount - challengeCount : 0;
 
   String get activityLabel => planActivityLabel(activity);
 
@@ -274,9 +326,9 @@ class TrainingPlanSummary {
         activity: (json['activity'] as String?) ?? 'Training',
         description: json['description'] as String?,
         targetMinutes: (json['targetMinutes'] as num?)?.toInt(),
-        challengeDefinitionId: json['challengeDefinitionId'] as String?,
         totalSeconds: (json['totalSeconds'] as num?)?.toInt() ?? 0,
         itemCount: (json['itemCount'] as num?)?.toInt() ?? 0,
+        challengeCount: (json['challengeCount'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -289,7 +341,6 @@ class TrainingPlanData {
     this.teamId,
     this.description,
     this.targetMinutes,
-    this.challengeDefinitionId,
   });
 
   final String id;
@@ -298,7 +349,6 @@ class TrainingPlanData {
   final String activity;
   final String? description;
   final int? targetMinutes;
-  final String? challengeDefinitionId;
   final List<PlanItem> items;
 
   factory TrainingPlanData.fromJson(Map<String, dynamic> json) =>
@@ -309,7 +359,6 @@ class TrainingPlanData {
         activity: (json['activity'] as String?) ?? 'Training',
         description: json['description'] as String?,
         targetMinutes: (json['targetMinutes'] as num?)?.toInt(),
-        challengeDefinitionId: json['challengeDefinitionId'] as String?,
         items: ((json['items'] as List?) ?? const [])
             .map((e) => PlanItem.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
@@ -335,64 +384,4 @@ class SessionPlanData {
             .map((e) => PlanItem.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
       );
-}
-
-/// Franja semanal del horario (evento recurrente del calendario con plan sugerido).
-class ScheduleSlot {
-  const ScheduleSlot({
-    required this.id,
-    required this.teamId,
-    required this.teamName,
-    required this.type,
-    required this.title,
-    required this.startsAt,
-    required this.endsAt,
-    this.location,
-    this.recurrenceDays = const [],
-    this.recurrenceUntil,
-    this.planId,
-  });
-
-  final String id;
-  final String teamId;
-  final String teamName;
-  final String type;
-  final String title;
-  final String? location;
-  final String startsAt;
-  final String endsAt;
-  final List<int> recurrenceDays;
-  final String? recurrenceUntil;
-  final String? planId;
-
-  String get activityLabel => switch (type) {
-    'Training' => 'Entrenamiento',
-    'Match' => 'Partido',
-    'Individual' => 'Ejercicio individual',
-    'MeasurableChallenge' => 'Reto medible',
-    'Practice' => 'Práctica libre',
-    _ => 'Evento',
-  };
-
-  factory ScheduleSlot.fromLocalRow(Map<String, Object?> r) {
-    final days = ((r['recurrence_days'] as String?) ?? '')
-        .split(',')
-        .where((e) => e.trim().isNotEmpty)
-        .map((e) => int.tryParse(e.trim()) ?? 0)
-        .where((d) => d >= 1 && d <= 7)
-        .toList();
-    return ScheduleSlot(
-      id: r['id'] as String,
-      teamId: (r['team_id'] as String?) ?? '',
-      teamName: (r['team_name'] as String?) ?? '',
-      type: (r['type'] as String?) ?? 'Event',
-      title: (r['title'] as String?) ?? '',
-      location: r['location'] as String?,
-      startsAt: (r['starts_at'] as String?) ?? '',
-      endsAt: (r['ends_at'] as String?) ?? '',
-      recurrenceDays: days,
-      recurrenceUntil: r['recurrence_until'] as String?,
-      planId: r['plan_id'] as String?,
-    );
-  }
 }

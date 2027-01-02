@@ -36,7 +36,9 @@ public sealed record TeamRankingDto(Guid TeamId, DateTimeOffset From, DateTimeOf
 
 public static class StatsEndpoints
 {
-    private sealed record StatRow(Fundamental Fundamental, int Rating, DateTimeOffset StartedAt, Guid SessionId);
+    private sealed record StatRow(Fundamental Fundamental, int Rating, DateTimeOffset ActivityAt, Guid ActivityId, bool IsMatch, Guid? ChallengeDefinitionId);
+
+    private sealed record ActionRow(Guid PlayerId, Fundamental Fundamental, int Rating, DateTimeOffset ActivityAt);
 
     public static void MapStatsEndpoints(this IEndpointRouteBuilder app)
     {
@@ -60,6 +62,39 @@ public static class StatsEndpoints
         "defenseEffectiveness" => agg.DefenseAttempts == 0 ? null : Math.Round(100m * agg.DefenseDigs / agg.DefenseAttempts, 1),
         _ => null
     };
+
+    /// <summary>Acciones activas de una jugadora (prácticas + partidos) en un rango, en una sola lista.</summary>
+    private static async Task<List<StatRow>> PlayerActionRowsAsync(
+        VoleyDbContext db, Guid playerId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken ct)
+    {
+        var sessionRows = await (
+            from a in db.ActionEntries.AsNoTracking()
+            join s in db.Sessions.AsNoTracking() on a.SessionId equals s.Id
+            join i in db.SessionPlanItems.AsNoTracking() on a.SessionPlanItemId equals i.Id into items
+            from i in items.DefaultIfEmpty()
+            where a.PlayerId == playerId && a.VoidedAt == null &&
+                  (s.StartedAt ?? s.ScheduledStart) >= fromUtc && (s.StartedAt ?? s.ScheduledStart) < toUtc
+            select new
+            {
+                a.Fundamental,
+                a.Rating,
+                At = s.StartedAt ?? s.ScheduledStart,
+                Id = s.Id,
+                ChallengeId = i != null ? i.ChallengeDefinitionId : null
+            }).ToListAsync(ct);
+
+        var matchRows = await (
+            from a in db.ActionEntries.AsNoTracking()
+            join m in db.Matches.AsNoTracking() on a.MatchId equals m.Id
+            where a.PlayerId == playerId && a.VoidedAt == null &&
+                  (m.StartedAt ?? m.ScheduledStart) >= fromUtc && (m.StartedAt ?? m.ScheduledStart) < toUtc
+            select new { a.Fundamental, a.Rating, At = m.StartedAt ?? m.ScheduledStart, Id = m.Id }).ToListAsync(ct);
+
+        return sessionRows
+            .Select(r => new StatRow(r.Fundamental, r.Rating, r.At, r.Id, false, r.ChallengeId))
+            .Concat(matchRows.Select(r => new StatRow(r.Fundamental, r.Rating, r.At, r.Id, true, null)))
+            .ToList();
+    }
 
     /// <summary>Ranking del equipo: indicadores por jugadora (últimos 90 días), puesto entre compañeras,
     /// variación contra el mes anterior (últimos 30 días vs. los 30 previos) y promedio del equipo.</summary>
@@ -94,42 +129,68 @@ public static class StatsEndpoints
             select new { p.Id, p.FullName, p.JerseyNumber }).ToListAsync(ct);
         var playerIds = roster.Select(r => r.Id).ToList();
 
-        var actionRows = await (
+        var sessionActionRows = await (
             from a in db.ActionEntries.AsNoTracking()
             join s in db.Sessions.AsNoTracking() on a.SessionId equals s.Id
-            where a.VoidedAt == null && s.TeamId == teamId && s.StartedAt >= prev30 && playerIds.Contains(a.PlayerId)
-            select new { a.PlayerId, a.Fundamental, a.Rating, s.StartedAt }).ToListAsync(ct);
+            where a.VoidedAt == null && s.TeamId == teamId && (s.StartedAt ?? s.ScheduledStart) >= prev30 && playerIds.Contains(a.PlayerId)
+            select new { a.PlayerId, a.Fundamental, a.Rating, At = s.StartedAt ?? s.ScheduledStart }).ToListAsync(ct);
+        var matchActionRows = await (
+            from a in db.ActionEntries.AsNoTracking()
+            join m in db.Matches.AsNoTracking() on a.MatchId equals m.Id
+            where a.VoidedAt == null && m.TeamId == teamId && (m.StartedAt ?? m.ScheduledStart) >= prev30 && playerIds.Contains(a.PlayerId)
+            select new { a.PlayerId, a.Fundamental, a.Rating, At = m.StartedAt ?? m.ScheduledStart }).ToListAsync(ct);
+        var actionRows = sessionActionRows
+            .Select(r => new ActionRow(r.PlayerId, r.Fundamental, r.Rating, r.At))
+            .Concat(matchActionRows.Select(r => new ActionRow(r.PlayerId, r.Fundamental, r.Rating, r.At)))
+            .ToList();
 
+        // Actividades del equipo (prácticas y partidos) en el rango para la asistencia.
         var sessionStart = await db.Sessions.AsNoTracking()
-            .Where(s => s.TeamId == teamId && s.StartedAt >= fromDate)
-            .ToDictionaryAsync(s => s.Id, s => s.StartedAt, ct);
+            .Where(s => s.TeamId == teamId && (s.StartedAt ?? s.ScheduledStart) >= fromDate)
+            .ToDictionaryAsync(s => s.Id, s => s.StartedAt ?? s.ScheduledStart, ct);
+        var matchStart = await db.Matches.AsNoTracking()
+            .Where(m => m.TeamId == teamId && (m.StartedAt ?? m.ScheduledStart) >= fromDate)
+            .ToDictionaryAsync(m => m.Id, m => m.StartedAt ?? m.ScheduledStart, ct);
         var sessionIds = sessionStart.Keys.ToList();
+        var matchIds = matchStart.Keys.ToList();
         var called = await db.SessionPlayers.AsNoTracking()
-            .Where(sp => sessionIds.Contains(sp.SessionId) && sp.CalledUp && playerIds.Contains(sp.PlayerId))
-            .Select(sp => new { sp.PlayerId, sp.SessionId }).ToListAsync(ct);
+            .Where(sp => sp.CalledUp && playerIds.Contains(sp.PlayerId)
+                         && ((sp.SessionId != null && sessionIds.Contains(sp.SessionId.Value)) || (sp.MatchId != null && matchIds.Contains(sp.MatchId.Value))))
+            .Select(sp => new { sp.PlayerId, sp.SessionId, sp.MatchId }).ToListAsync(ct);
         var attendance = await db.Attendance.AsNoTracking()
-            .Where(a => sessionIds.Contains(a.SessionId) && playerIds.Contains(a.PlayerId))
-            .Select(a => new { a.PlayerId, a.SessionId, a.Status }).ToListAsync(ct);
+            .Where(a => playerIds.Contains(a.PlayerId)
+                        && ((a.SessionId != null && sessionIds.Contains(a.SessionId.Value)) || (a.MatchId != null && matchIds.Contains(a.MatchId.Value))))
+            .Select(a => new { a.PlayerId, a.SessionId, a.MatchId, a.Status }).ToListAsync(ct);
+
+        (Guid ActivityId, DateTimeOffset At, bool IsMatch)[] CalledActivities(Guid playerId) =>
+        [
+            .. called.Where(c => c.PlayerId == playerId && c.SessionId != null && sessionStart.ContainsKey(c.SessionId.Value))
+                .Select(c => (c.SessionId!.Value, sessionStart[c.SessionId.Value], false)),
+            .. called.Where(c => c.PlayerId == playerId && c.MatchId != null && matchStart.ContainsKey(c.MatchId.Value))
+                .Select(c => (c.MatchId!.Value, matchStart[c.MatchId.Value], true))
+        ];
 
         decimal? AttendancePct(Guid playerId, DateTimeOffset start, DateTimeOffset? end)
         {
-            var sessions = called
-                .Where(c => c.PlayerId == playerId && sessionStart.TryGetValue(c.SessionId, out var st) && st >= start && (end is null || st < end))
-                .Select(c => c.SessionId).ToHashSet();
-            if (sessions.Count == 0)
+            var activities = CalledActivities(playerId)
+                .Where(c => c.At >= start && (end is null || c.At < end))
+                .ToDictionary(c => (c.ActivityId, c.IsMatch));
+            if (activities.Count == 0)
             {
                 return null;
             }
 
-            var statuses = attendance.Where(a => a.PlayerId == playerId && sessions.Contains(a.SessionId)).Select(a => a.Status).ToList();
+            var statuses = attendance.Where(a => a.PlayerId == playerId
+                    && ((a.SessionId != null && activities.ContainsKey((a.SessionId.Value, false))) || (a.MatchId != null && activities.ContainsKey((a.MatchId.Value, true)))))
+                .Select(a => a.Status).ToList();
             var excused = statuses.Count(s => s == AttendanceStatus.Excused);
             var attended = statuses.Count(s => s == AttendanceStatus.Present || s == AttendanceStatus.Late);
-            var denominator = sessions.Count - excused;
+            var denominator = activities.Count - excused;
             return denominator <= 0 ? null : Math.Round((decimal)attended / denominator * 100m, 1);
         }
 
         ActionAggregate Agg(Guid playerId, DateTimeOffset start, DateTimeOffset? end) => ActionAggregate.FromActions(
-            actionRows.Where(r => r.PlayerId == playerId && r.StartedAt >= start && (end is null || r.StartedAt < end))
+            actionRows.Where(r => r.PlayerId == playerId && r.ActivityAt >= start && (end is null || r.ActivityAt < end))
                 .Select(r => (r.Fundamental, r.Rating)));
 
         var rows = new List<(Guid PlayerId, string FullName, int? Jersey, int Actions, Dictionary<string, decimal?> Values, Dictionary<string, decimal?> Deltas)>();
@@ -225,28 +286,20 @@ public static class StatsEndpoints
             throw new ApiException(400, "sessionType inválido: use all, practice o match.");
         }
 
-        var query = from a in db.ActionEntries.AsNoTracking()
-                    join s in db.Sessions.AsNoTracking() on a.SessionId equals s.Id
-                    where a.PlayerId == playerId && a.VoidedAt == null && s.StartedAt >= fromValue && s.StartedAt < toValue
-                    select new { a.Fundamental, a.Rating, s.StartedAt, s.Id, s.SessionType, s.ChallengeDefinitionId };
-
+        var rows = await PlayerActionRowsAsync(db, playerId, fromValue, toValue, ct);
         if (type == "practice")
         {
-            query = query.Where(x => x.SessionType == SessionType.PracticeFree || x.SessionType == SessionType.MeasurableChallenge);
+            rows = rows.Where(x => !x.IsMatch).ToList();
         }
         else if (type == "match")
         {
-            query = query.Where(x => x.SessionType == SessionType.Match);
+            rows = rows.Where(x => x.IsMatch).ToList();
         }
 
         if (challengeDefinitionId is not null)
         {
-            query = query.Where(x => x.ChallengeDefinitionId == challengeDefinitionId);
+            rows = rows.Where(x => x.ChallengeDefinitionId == challengeDefinitionId).ToList();
         }
-
-        var rows = await query
-            .Select(x => new StatRow(x.Fundamental, x.Rating, x.StartedAt, x.Id))
-            .ToListAsync(ct);
 
         var tz = TimeZoneInfo.FindSystemTimeZoneById(ac.AcademyTimezone);
         DateOnly LocalDate(DateTimeOffset instant) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, tz).DateTime);
@@ -255,7 +308,7 @@ public static class StatsEndpoints
         {
             var items = source.ToList();
             var aggregate = ActionAggregate.FromActions(items.Select(i => (i.Fundamental, i.Rating)));
-            return new StatsPeriodDto(key, start, items.Select(i => i.SessionId).Distinct().Count(), aggregate, StatsCalculator.Compute(aggregate));
+            return new StatsPeriodDto(key, start, items.Select(i => (i.ActivityId, i.IsMatch)).Distinct().Count(), aggregate, StatsCalculator.Compute(aggregate));
         }
 
         var total = Build(rows, "total", LocalDate(fromValue));
@@ -263,12 +316,12 @@ public static class StatsEndpoints
         StatsPeriodDto[] periods = group switch
         {
             "week" => rows
-                .GroupBy(r => StartOfWeek(LocalDate(r.StartedAt)))
+                .GroupBy(r => StartOfWeek(LocalDate(r.ActivityAt)))
                 .OrderBy(g => g.Key)
                 .Select(g => Build(g, $"{g.Key:yyyy-MM-dd}", g.Key))
                 .ToArray(),
             "month" => rows
-                .GroupBy(r => { var d = LocalDate(r.StartedAt); return new DateOnly(d.Year, d.Month, 1); })
+                .GroupBy(r => { var d = LocalDate(r.ActivityAt); return new DateOnly(d.Year, d.Month, 1); })
                 .OrderBy(g => g.Key)
                 .Select(g => Build(g, $"{g.Key:yyyy-MM}", g.Key))
                 .ToArray(),
@@ -294,19 +347,29 @@ public static class StatsEndpoints
         var calledSessionIds = await (
             from sp in db.SessionPlayers.AsNoTracking()
             join s in db.Sessions.AsNoTracking() on sp.SessionId equals s.Id
-            where sp.PlayerId == playerId && sp.CalledUp && s.StartedAt >= fromValue && s.StartedAt < toValue
+            where sp.PlayerId == playerId && sp.CalledUp && (s.StartedAt ?? s.ScheduledStart) >= fromValue && (s.StartedAt ?? s.ScheduledStart) < toValue
             select s.Id).ToListAsync(ct);
+        var calledMatchIds = await (
+            from sp in db.SessionPlayers.AsNoTracking()
+            join m in db.Matches.AsNoTracking() on sp.MatchId equals m.Id
+            where sp.PlayerId == playerId && sp.CalledUp && (m.StartedAt ?? m.ScheduledStart) >= fromValue && (m.StartedAt ?? m.ScheduledStart) < toValue
+            select m.Id).ToListAsync(ct);
 
-        var statuses = await db.Attendance.AsNoTracking()
-            .Where(a => a.PlayerId == playerId && calledSessionIds.Contains(a.SessionId))
+        var sessionStatuses = await db.Attendance.AsNoTracking()
+            .Where(a => a.PlayerId == playerId && a.SessionId != null && calledSessionIds.Contains(a.SessionId.Value))
             .Select(a => a.Status)
             .ToListAsync(ct);
+        var matchStatuses = await db.Attendance.AsNoTracking()
+            .Where(a => a.PlayerId == playerId && a.MatchId != null && calledMatchIds.Contains(a.MatchId.Value))
+            .Select(a => a.Status)
+            .ToListAsync(ct);
+        var statuses = sessionStatuses.Concat(matchStatuses).ToList();
 
         var present = statuses.Count(s => s == AttendanceStatus.Present);
         var late = statuses.Count(s => s == AttendanceStatus.Late);
         var absent = statuses.Count(s => s == AttendanceStatus.Absent);
         var excused = statuses.Count(s => s == AttendanceStatus.Excused);
-        var calledUp = calledSessionIds.Count;
+        var calledUp = calledSessionIds.Count + calledMatchIds.Count;
 
         return Results.Ok(new AttendanceStatsResponse(
             playerId, fromValue, toValue,

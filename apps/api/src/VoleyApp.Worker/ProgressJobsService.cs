@@ -20,7 +20,7 @@ public sealed class ProgressJobsService(
     ILogger<ProgressJobsService> logger) : BackgroundService
 {
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
-    private static readonly TimeSpan Tick = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan Tick = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ProgressEvery = TimeSpan.FromHours(6);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -132,22 +132,59 @@ public sealed class ProgressJobsService(
                     academyId, achieved.Count, badges.Count, chargesCreated);
             }
 
-            // Recordatorios de ocurrencias en las próximas 24 horas.
-            var upcoming = await (
-                from o in db.EventOccurrences.AsNoTracking()
-                join e in db.Events.AsNoTracking() on o.EventId equals e.Id
-                where o.Status == OccurrenceStatus.Scheduled && o.StartsAt > now && o.StartsAt <= now.AddHours(24)
-                select new { o.Id, o.TeamId, e.Title, e.Type, o.StartsAt }).ToListAsync(ct);
+            // Recordatorios (24 h y 2 h antes) de las prácticas y partidos programados, en la hora local de la academia.
+            var timezone = await db.Academies.AsNoTracking().Where(a => a.Id == academyId).Select(a => a.Timezone).FirstOrDefaultAsync(ct);
+            var tz = TimeZoneInfo.FindSystemTimeZoneById(string.IsNullOrWhiteSpace(timezone) ? Academy.DefaultTimezone : timezone);
+            var teamNames = await db.Teams.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Name, ct);
 
-            foreach (var occurrence in upcoming)
+            var upcomingSessions = await db.Sessions.AsNoTracking()
+                .Where(s => s.Status == SessionStatus.Planned && s.ScheduledStart > now && s.ScheduledStart <= now.AddHours(24))
+                .Select(s => new { s.Id, s.TeamId, s.ScheduledStart }).ToListAsync(ct);
+            foreach (var session in upcomingSessions)
             {
-                var kind = occurrence.Type == EventType.Match ? "Partido" : occurrence.Type == EventType.Practice ? "Práctica" : "Evento";
+                var minutes = (session.ScheduledStart - now).TotalMinutes;
+                var localTime = TimeZoneInfo.ConvertTime(session.ScheduledStart, tz).ToString("HH:mm");
+                var teamName = teamNames.GetValueOrDefault(session.TeamId, "tu equipo");
                 await notifications.NotifyTeamAsync(
-                    academyId, occurrence.TeamId, "reminder",
-                    $"Recordatorio: {kind} · {occurrence.Title}",
-                    $"Tienes {kind.ToLowerInvariant()} «{occurrence.Title}» el {occurrence.StartsAt:yyyy-MM-dd HH:mm} UTC. Revisa el calendario del equipo.",
-                    JsonSerializer.Serialize(new { occurrenceId = occurrence.Id, occurrence.StartsAt }, JsonOpts),
-                    dedupeKey: $"reminder:24h:{occurrence.Id}", cancellationToken: ct);
+                    academyId, session.TeamId, "reminder",
+                    $"Recordatorio: práctica · {teamName}",
+                    $"Práctica de {teamName} hoy a las {localTime}.\nRevisa el plan y la agenda del equipo.",
+                    JsonSerializer.Serialize(new { sessionId = session.Id, session.ScheduledStart }, JsonOpts),
+                    dedupeKey: $"reminder:24h:session:{session.Id}", cancellationToken: ct);
+                if (minutes <= 120)
+                {
+                    await notifications.NotifyTeamAsync(
+                        academyId, session.TeamId, "reminder",
+                        $"Empieza pronto: práctica · {teamName}",
+                        $"Práctica de {teamName} a las {localTime} (en menos de 2 horas).",
+                        JsonSerializer.Serialize(new { sessionId = session.Id, session.ScheduledStart }, JsonOpts),
+                        dedupeKey: $"reminder:2h:session:{session.Id}", cancellationToken: ct);
+                }
+            }
+
+            var upcomingMatches = await db.Matches.AsNoTracking()
+                .Where(m => m.Status == MatchStatus.Planned && m.ScheduledStart > now && m.ScheduledStart <= now.AddHours(24))
+                .Select(m => new { m.Id, m.TeamId, m.Opponent, m.ScheduledStart }).ToListAsync(ct);
+            foreach (var match in upcomingMatches)
+            {
+                var minutes = (match.ScheduledStart - now).TotalMinutes;
+                var localTime = TimeZoneInfo.ConvertTime(match.ScheduledStart, tz).ToString("HH:mm");
+                var teamName = teamNames.GetValueOrDefault(match.TeamId, "tu equipo");
+                await notifications.NotifyTeamAsync(
+                    academyId, match.TeamId, "reminder",
+                    $"Recordatorio: partido · {teamName}",
+                    $"Partido de {teamName} contra {match.Opponent} hoy a las {localTime}.",
+                    JsonSerializer.Serialize(new { matchId = match.Id, match.ScheduledStart }, JsonOpts),
+                    dedupeKey: $"reminder:24h:match:{match.Id}", cancellationToken: ct);
+                if (minutes <= 120)
+                {
+                    await notifications.NotifyTeamAsync(
+                        academyId, match.TeamId, "reminder",
+                        $"Empieza pronto: partido · {teamName}",
+                        $"Partido de {teamName} contra {match.Opponent} a las {localTime} (en menos de 2 horas).",
+                        JsonSerializer.Serialize(new { matchId = match.Id, match.ScheduledStart }, JsonOpts),
+                        dedupeKey: $"reminder:2h:match:{match.Id}", cancellationToken: ct);
+                }
             }
         }
     }

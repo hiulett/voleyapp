@@ -10,27 +10,25 @@ namespace VoleyApp.Api.Endpoints;
 
 public sealed record CreateSessionRequest(
     Guid TeamId,
-    Guid? OccurrenceId,
-    string SessionType,
-    DateTimeOffset? StartedAt,
-    Guid? ChallengeDefinitionId,
-    string? Opponent,
-    string? Notes);
+    DateTimeOffset? ScheduledStart,
+    DateTimeOffset? ScheduledEnd,
+    bool StartNow,
+    string? Notes,
+    Guid? PlanId,
+    int? RepeatWeeks);
 
-public sealed record SetMatchDetailsRequest(string? Opponent, string? SetsJson, int? TeamScore, int? OpponentScore);
+public sealed record UpdateSessionRequest(DateTimeOffset ScheduledStart, DateTimeOffset ScheduledEnd, string? Notes);
 
 public sealed record SessionSummaryDto(
     Guid Id,
     Guid TeamId,
-    Guid? OccurrenceId,
-    string SessionType,
+    string TeamName,
     string Status,
-    DateTimeOffset StartedAt,
+    DateTimeOffset ScheduledStart,
+    DateTimeOffset ScheduledEnd,
+    DateTimeOffset? StartedAt,
     DateTimeOffset? EndedAt,
-    string? Opponent,
-    string? SetsJson,
-    int? TeamScore,
-    int? OpponentScore,
+    Guid? PlanTemplateId,
     string? Notes,
     long Version,
     SessionSummaryPlayerDto[] Players);
@@ -47,18 +45,81 @@ public sealed record SessionSummaryPlayerDto(
     ActionAggregate Counts,
     StatIndicators Indicators);
 
-public sealed record SessionCreatedDto(Guid Id, Guid TeamId, Guid? OccurrenceId, string SessionType, string Status, DateTimeOffset StartedAt, int PlayersCalledUp);
+public sealed record SessionCreatedDto(Guid Id, Guid TeamId, string Status, DateTimeOffset ScheduledStart, DateTimeOffset ScheduledEnd, int PlayersCalledUp);
 
+public sealed record SessionListItemDto(
+    Guid Id,
+    Guid TeamId,
+    string TeamName,
+    string Status,
+    DateTimeOffset ScheduledStart,
+    DateTimeOffset ScheduledEnd,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? EndedAt,
+    Guid? PlanTemplateId,
+    string? Notes,
+    long Version);
+
+/// <summary>
+/// Sesiones = prácticas de un equipo. Se crean en el momento («ahora») o programadas para una fecha
+/// con hora de inicio y fin (opcionalmente repitiendo cada semana N semanas).
+/// </summary>
 public static class SessionEndpoints
 {
     public static void MapSessionEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/v1/sessions").WithTags("Sessions").RequireAuthorization();
+        group.MapGet("", List);
         group.MapPost("", Create);
         group.MapGet("/{id:guid}", GetSummary);
+        group.MapPatch("/{id:guid}", UpdateSchedule);
+        group.MapPost("/{id:guid}/start", Start);
         group.MapPost("/{id:guid}/close", Close);
         group.MapPost("/{id:guid}/reopen", Reopen);
-        group.MapPatch("/{id:guid}/match", SetMatchDetails);
+        group.MapDelete("/{id:guid}", Cancel);
+    }
+
+    private static SessionListItemDto ToListItem(Session s, string teamName) => new(
+        s.Id, s.TeamId, teamName, s.Status.ToString(), s.ScheduledStart, s.ScheduledEnd, s.StartedAt, s.EndedAt,
+        s.PlanTemplateId, s.Notes, s.Version);
+
+    private static async Task<IResult> List(
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        string? status,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        if (!ac.IsAdmin && !ac.IsStaff)
+        {
+            throw new ApiException(403, "Solo el personal de cancha puede ver las sesiones.");
+        }
+
+        var fromValue = from ?? clock.UtcNow.AddDays(-30);
+        var toValue = to ?? clock.UtcNow.AddDays(60);
+        var query = db.Sessions.AsNoTracking()
+            .Where(s => s.ScheduledStart >= fromValue && s.ScheduledStart <= toValue);
+
+        if (!ac.IsAdmin)
+        {
+            var teamIds = await ac.GetStaffTeamIdsAsync(ct);
+            query = query.Where(s => teamIds.Contains(s.TeamId));
+        }
+
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            if (!Enum.TryParse<SessionStatus>(status, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+            {
+                throw new ApiException(400, "Estado inválido. Use Planned, InProgress, Completed o Cancelled.");
+            }
+
+            query = query.Where(s => s.Status == parsed);
+        }
+
+        var rows = await query.OrderBy(s => s.ScheduledStart).ToListAsync(ct);
+        var teamNames = await db.Teams.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Name, ct);
+        return Results.Ok(rows.Select(s => ToListItem(s, teamNames.GetValueOrDefault(s.TeamId, string.Empty))).ToArray());
     }
 
     private static async Task<IResult> Create(
@@ -77,97 +138,133 @@ public static class SessionEndpoints
             throw new ApiException(404, "Equipo no encontrado.");
         }
 
-        if (!Enum.TryParse<SessionType>(req.SessionType, ignoreCase: true, out var sessionType))
+        var repeat = req.RepeatWeeks ?? 1;
+        if (repeat is < 1 or > 52)
         {
-            throw new ApiException(400, "Tipo de sesión inválido. Use PracticeFree, MeasurableChallenge o Match.");
+            throw new ApiException(400, "La repetición semanal debe estar entre 1 y 52 semanas.");
+        }
+
+        if (!req.StartNow && req.ScheduledStart is null)
+        {
+            throw new ApiException(400, "Indica la fecha y hora de inicio, o crea la sesión para ahora.");
         }
 
         var now = clock.UtcNow;
-        EventOccurrence? occurrence = null;
-        DateTimeOffset startedAt;
-
-        if (req.OccurrenceId is not null)
+        var (start, end) = ActivityHelpers.ResolveWindow(req.ScheduledStart, req.ScheduledEnd, req.StartNow, now);
+        if (req.PlanId is not null)
         {
-            occurrence = await db.EventOccurrences.FirstOrDefaultAsync(o => o.Id == req.OccurrenceId, ct)
-                ?? throw new ApiException(404, "Ocurrencia no encontrada.");
-            if (occurrence.TeamId != req.TeamId)
-            {
-                throw new ApiException(400, "La ocurrencia no pertenece al equipo indicado.");
-            }
-
-            if (occurrence.Status == OccurrenceStatus.Cancelled)
-            {
-                throw new ApiException(409, "La ocurrencia está cancelada.");
-            }
-
-            if (await db.Sessions.AnyAsync(s => s.OccurrenceId == occurrence.Id, ct))
-            {
-                throw new ApiException(409, "La ocurrencia ya tiene una sesión creada.");
-            }
-
-            startedAt = req.StartedAt ?? occurrence.StartsAt;
-        }
-        else
-        {
-            startedAt = req.StartedAt ?? now;
+            await ActivityHelpers.LoadActivePlanAsync(db, ac.AcademyId, req.PlanId.Value, req.TeamId, ct);
         }
 
-        if (sessionType == SessionType.MeasurableChallenge
-            && (req.ChallengeDefinitionId is null || !await db.ChallengeDefinitions.AnyAsync(c => c.Id == req.ChallengeDefinitionId && c.IsActive, ct)))
+        var created = new List<Session>();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        for (var week = 0; week < repeat; week++)
         {
-            throw new ApiException(400, "El reto medible requiere una definición de reto activa de la academia.");
+            var weekStart = start.AddDays(7 * week);
+            var weekEnd = end.AddDays(7 * week);
+            Session session;
+            try
+            {
+                session = Session.Create(
+                    ac.AcademyId, req.TeamId, weekStart, weekEnd, req.StartNow && week == 0, req.Notes,
+                    req.PlanId, ac.UserId, now);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new ApiException(400, "Datos de la sesión inválidos.", ex.Message);
+            }
+
+            db.Sessions.Add(session);
+            created.Add(session);
+
+            // Convocatoria: jugadoras activas del equipo a la fecha de cada sesión.
+            var today = DateOnly.FromDateTime(weekStart.UtcDateTime);
+            await ActivityHelpers.AddRosterAsync(db, ac.AcademyId, req.TeamId, session.Id, null, today, now, ct);
+
+            if (req.PlanId is not null)
+            {
+                var planItems = await ActivityHelpers.CopyPlanToSessionAsync(db, ac.AcademyId, session.Id, req.PlanId.Value, now, ct);
+                db.SessionPlanItems.AddRange(planItems);
+            }
         }
 
-        Session session;
+        var first = created[0];
+        await audit.LogAsync(
+            ac.AcademyId, ac.UserId, ac.MembershipId, "session.created", "session", first.Id.ToString(),
+            after: new { first.TeamId, Status = first.Status.ToString(), first.ScheduledStart, first.ScheduledEnd, Sessions = created.Count },
+            ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        var playersCalledUp = await db.SessionPlayers.CountAsync(sp => sp.SessionId == first.Id, ct);
+        return Results.Created(
+            $"/api/v1/sessions/{first.Id}",
+            new SessionCreatedDto(first.Id, first.TeamId, first.Status.ToString(), first.ScheduledStart, first.ScheduledEnd, playersCalledUp));
+    }
+
+    private static async Task<IResult> UpdateSchedule(
+        Guid id,
+        UpdateSessionRequest req,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == id, ct)
+            ?? throw new ApiException(404, "Sesión no encontrada.");
+        if (!await ac.IsStaffOfTeamAsync(session.TeamId, ct))
+        {
+            throw new ApiException(403, "No tienes permisos sobre este equipo.");
+        }
+
         try
         {
-            session = Session.Create(
-                ac.AcademyId, req.TeamId, occurrence?.Id, sessionType, startedAt, ac.UserId, now,
-                sessionType == SessionType.MeasurableChallenge ? req.ChallengeDefinitionId : null,
-                req.Opponent, req.Notes);
+            session.UpdateSchedule(req.ScheduledStart, req.ScheduledEnd, req.Notes, null, clock.UtcNow);
         }
         catch (ArgumentException ex)
         {
             throw new ApiException(400, "Datos de la sesión inválidos.", ex.Message);
         }
-
-        db.Sessions.Add(session);
-
-        // Convocatoria: jugadoras activas del equipo a la fecha de la sesión.
-        var today = DateOnly.FromDateTime(startedAt.UtcDateTime);
-        var roster = await (
-            from tp in db.TeamPlayers
-            join p in db.Players on tp.PlayerId equals p.Id
-            where tp.TeamId == req.TeamId && tp.LeftOn == null && tp.JoinedOn <= today && p.Status == PlayerStatus.Active
-            select tp.PlayerId).ToListAsync(ct);
-        foreach (var playerId in roster)
+        catch (InvalidOperationException ex)
         {
-            db.SessionPlayers.Add(SessionPlayer.Create(ac.AcademyId, session.Id, playerId));
-        }
-
-        // Avisos de ausencia del acudiente para esta ocurrencia: asistencia prefijada como Excused.
-        if (occurrence is not null)
-        {
-            var notices = await db.AbsenceNotices
-                .Where(n => n.OccurrenceId == occurrence.Id)
-                .ToListAsync(ct);
-            foreach (var notice in notices.Where(n => roster.Contains(n.PlayerId)))
-            {
-                db.Attendance.Add(Attendance.Create(
-                    ac.AcademyId, session.Id, notice.PlayerId, AttendanceStatus.Excused, AttendanceSource.GuardianNotice,
-                    ac.UserId, now, notice.Reason));
-            }
+            throw new ApiException(409, ex.Message);
         }
 
         await audit.LogAsync(
-            ac.AcademyId, ac.UserId, ac.MembershipId, "session.created", "session", session.Id.ToString(),
-            after: new { session.TeamId, Type = sessionType.ToString(), session.StartedAt, Players = roster.Count },
+            ac.AcademyId, ac.UserId, ac.MembershipId, "session.updated", "session", session.Id.ToString(),
+            after: new { session.ScheduledStart, session.ScheduledEnd },
             ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         await db.SaveChangesAsync(ct);
+        return Results.Ok(ToListItem(session, string.Empty));
+    }
 
-        return Results.Created(
-            $"/api/v1/sessions/{session.Id}",
-            new SessionCreatedDto(session.Id, session.TeamId, session.OccurrenceId, session.SessionType.ToString(), session.Status.ToString(), session.StartedAt, roster.Count));
+    private static async Task<IResult> Start(
+        Guid id,
+        ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
+        IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
+    {
+        await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
+        var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == id, ct)
+            ?? throw new ApiException(404, "Sesión no encontrada.");
+        if (!await ac.IsStaffOfTeamAsync(session.TeamId, ct))
+        {
+            throw new ApiException(403, "No tienes permisos sobre este equipo.");
+        }
+
+        try
+        {
+            session.Start(clock.UtcNow);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiException(409, ex.Message);
+        }
+
+        await audit.LogAsync(
+            ac.AcademyId, ac.UserId, ac.MembershipId, "session.started", "session", session.Id.ToString(),
+            after: new { session.Status, session.StartedAt },
+            ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { session.Id, Status = session.Status.ToString(), session.StartedAt, session.Version });
     }
 
     private static async Task<IResult> GetSummary(
@@ -198,12 +295,20 @@ public static class SessionEndpoints
             throw new ApiException(403, "No tienes permisos sobre este equipo.");
         }
 
-        if (session.Status == SessionStatus.Closed)
+        if (session.Status == SessionStatus.Completed)
         {
-            throw new ApiException(409, "La sesión ya está cerrada.");
+            throw new ApiException(409, "La sesión ya está finalizada.");
         }
 
-        session.Close(ac.UserId, clock.UtcNow);
+        try
+        {
+            session.Close(ac.UserId, clock.UtcNow);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiException(409, ex.Message);
+        }
+
         await audit.LogAsync(
             ac.AcademyId, ac.UserId, ac.MembershipId, "session.closed", "session", session.Id.ToString(),
             ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
@@ -224,19 +329,22 @@ public static class SessionEndpoints
         var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == id, ct)
             ?? throw new ApiException(404, "Sesión no encontrada.");
 
-        // Reabrir una sesión cerrada es una corrección: solo entrenador (Coach) o administrador, con auditoría.
+        // Reabrir una sesión finalizada es una corrección: solo entrenador (Coach) o administrador, con auditoría.
         var isCoachOfTeam = ac.IsCoach && await db.TeamStaff.AnyAsync(s => s.TeamId == session.TeamId && s.MembershipId == ac.MembershipId && s.RemovedAt == null, ct);
         if (!ac.IsAdmin && !isCoachOfTeam)
         {
-            throw new ApiException(403, "Solo el entrenador o el administrador pueden reabrir una sesión cerrada.");
+            throw new ApiException(403, "Solo el entrenador o el administrador pueden reabrir una sesión finalizada.");
         }
 
-        if (session.Status == SessionStatus.Open)
+        try
         {
-            throw new ApiException(409, "La sesión ya está abierta.");
+            session.Reopen(clock.UtcNow);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiException(409, ex.Message);
         }
 
-        session.Reopen(clock.UtcNow);
         await audit.LogAsync(
             ac.AcademyId, ac.UserId, ac.MembershipId, "session.reopened", "session", session.Id.ToString(),
             after: new { Status = session.Status.ToString() },
@@ -245,9 +353,8 @@ public static class SessionEndpoints
         return Results.Ok(new { session.Id, Status = session.Status.ToString(), session.Version });
     }
 
-    private static async Task<IResult> SetMatchDetails(
+    private static async Task<IResult> Cancel(
         Guid id,
-        SetMatchDetailsRequest req,
         ClaimsPrincipal principal, HttpContext http, VoleyDbContext db, AcademyContext ac,
         IAuditService audit, IDateTimeProvider clock, CancellationToken ct)
     {
@@ -259,34 +366,25 @@ public static class SessionEndpoints
             throw new ApiException(403, "No tienes permisos sobre este equipo.");
         }
 
-        if (session.SessionType != SessionType.Match)
+        try
         {
-            throw new ApiException(409, "Solo un partido admite rival y marcador.");
+            session.Cancel(clock.UtcNow);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiException(409, ex.Message);
         }
 
-        if (!string.IsNullOrWhiteSpace(req.SetsJson))
-        {
-            try
-            {
-                using var _ = System.Text.Json.JsonDocument.Parse(req.SetsJson);
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                throw new ApiException(400, "setsJson debe ser JSON válido (por ejemplo [[25,20],[25,18]]).");
-            }
-        }
-
-        session.SetMatchDetails(req.Opponent, req.SetsJson, req.TeamScore, req.OpponentScore, clock.UtcNow);
         await audit.LogAsync(
-            ac.AcademyId, ac.UserId, ac.MembershipId, "session.match_updated", "session", session.Id.ToString(),
-            after: new { session.Opponent, session.TeamScore, session.OpponentScore },
+            ac.AcademyId, ac.UserId, ac.MembershipId, "session.cancelled", "session", session.Id.ToString(),
             ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         await db.SaveChangesAsync(ct);
-        return Results.Ok(new { session.Id, session.Opponent, session.TeamScore, session.OpponentScore, session.Version });
+        return Results.NoContent();
     }
 
     internal static async Task<SessionSummaryDto> BuildSummaryAsync(VoleyDbContext db, Session session, CancellationToken ct)
     {
+        var teamName = await db.Teams.AsNoTracking().Where(t => t.Id == session.TeamId).Select(t => t.Name).FirstOrDefaultAsync(ct) ?? string.Empty;
         var players = await (
             from sp in db.SessionPlayers.AsNoTracking()
             join p in db.Players.AsNoTracking() on sp.PlayerId equals p.Id
@@ -327,8 +425,7 @@ public static class SessionEndpoints
         }
 
         return new SessionSummaryDto(
-            session.Id, session.TeamId, session.OccurrenceId, session.SessionType.ToString(), session.Status.ToString(),
-            session.StartedAt, session.EndedAt, session.Opponent, session.SetsJson, session.TeamScore, session.OpponentScore,
-            session.Notes, session.Version, result.ToArray());
+            session.Id, session.TeamId, teamName, session.Status.ToString(), session.ScheduledStart, session.ScheduledEnd,
+            session.StartedAt, session.EndedAt, session.PlanTemplateId, session.Notes, session.Version, result.ToArray());
     }
 }

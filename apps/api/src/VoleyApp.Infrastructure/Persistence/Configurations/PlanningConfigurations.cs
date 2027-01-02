@@ -36,7 +36,6 @@ public sealed class TrainingPlanConfiguration : IEntityTypeConfiguration<Trainin
         builder.Property(p => p.Description).HasMaxLength(1000);
         builder.Property(p => p.Version).IsConcurrencyToken();
         builder.HasOne<Team>().WithMany().HasForeignKey(p => p.TeamId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne<ChallengeDefinition>().WithMany().HasForeignKey(p => p.ChallengeDefinitionId).OnDelete(DeleteBehavior.SetNull);
         builder.HasIndex(p => new { p.AcademyId, p.IsActive });
         builder.HasIndex(p => new { p.TeamId, p.Activity });
     }
@@ -48,14 +47,18 @@ public sealed class TrainingPlanItemConfiguration : IEntityTypeConfiguration<Tra
     {
         builder.ToTable("training_plan_items", t =>
         {
-            t.HasCheckConstraint("ck_training_plan_items_duration", "duration_seconds >= 1 AND rest_seconds >= 0 AND sets >= 1");
+            t.HasCheckConstraint("ck_training_plan_items_duration",
+                "(kind = 'Exercise' AND duration_seconds >= 1 AND rest_seconds >= 0 AND sets >= 1) OR (kind = 'Challenge' AND duration_seconds >= 0 AND rest_seconds >= 0 AND sets >= 1)");
+            t.HasCheckConstraint("ck_training_plan_items_challenge", "kind = 'Exercise' OR challenge_definition_id IS NOT NULL");
         });
         builder.HasKey(i => i.Id);
         builder.Property(i => i.Id).ValueGeneratedNever();
+        builder.Property(i => i.Kind).HasConversion<string>().HasMaxLength(20).IsRequired();
         builder.Property(i => i.Name).HasMaxLength(150).IsRequired();
         builder.Property(i => i.Description).HasMaxLength(1000);
         builder.HasOne<TrainingPlan>().WithMany().HasForeignKey(i => i.PlanId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<Drill>().WithMany().HasForeignKey(i => i.DrillId).OnDelete(DeleteBehavior.SetNull);
+        builder.HasOne<ChallengeDefinition>().WithMany().HasForeignKey(i => i.ChallengeDefinitionId).OnDelete(DeleteBehavior.SetNull);
         builder.HasIndex(i => new { i.PlanId, i.SortOrder });
     }
 }
@@ -66,15 +69,31 @@ public sealed class SessionPlanItemConfiguration : IEntityTypeConfiguration<Sess
     {
         builder.ToTable("session_plan_items", t =>
         {
-            t.HasCheckConstraint("ck_session_plan_items_duration", "duration_seconds >= 1 AND rest_seconds >= 0 AND sets >= 1");
+            t.HasCheckConstraint("ck_session_plan_items_duration",
+                "(kind = 'Exercise' AND duration_seconds >= 1 AND rest_seconds >= 0 AND sets >= 1) OR (kind = 'Challenge' AND duration_seconds >= 0 AND rest_seconds >= 0 AND sets >= 1)");
+            t.HasCheckConstraint("ck_session_plan_items_challenge", "kind = 'Exercise' OR challenge_definition_id IS NOT NULL");
         });
         builder.HasKey(i => i.Id);
         builder.Property(i => i.Id).ValueGeneratedNever();
+        builder.Property(i => i.Kind).HasConversion<string>().HasMaxLength(20).IsRequired();
         builder.Property(i => i.Name).HasMaxLength(150).IsRequired();
         builder.Property(i => i.Description).HasMaxLength(1000);
         builder.Property(i => i.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
         builder.HasOne<Session>().WithMany().HasForeignKey(i => i.SessionId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<Drill>().WithMany().HasForeignKey(i => i.DrillId).OnDelete(DeleteBehavior.SetNull);
+        builder.HasOne<ChallengeDefinition>().WithMany().HasForeignKey(i => i.ChallengeDefinitionId).OnDelete(DeleteBehavior.SetNull);
         builder.HasIndex(i => new { i.SessionId, i.SortOrder });
+    }
+}
+
+public sealed class SessionPlanItemPlayerConfiguration : IEntityTypeConfiguration<SessionPlanItemPlayer>
+{
+    public void Configure(EntityTypeBuilder<SessionPlanItemPlayer> builder)
+    {
+        builder.ToTable("session_plan_item_players");
+        builder.HasKey(p => new { p.SessionPlanItemId, p.PlayerId });
+        builder.HasOne<SessionPlanItem>().WithMany().HasForeignKey(p => p.SessionPlanItemId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<Player>().WithMany().HasForeignKey(p => p.PlayerId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(p => p.AcademyId);
     }
 }

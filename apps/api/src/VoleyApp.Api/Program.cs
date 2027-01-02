@@ -151,6 +151,7 @@ app.MapDataRequestEndpoints();
 app.MapAuditEndpoints();
 app.MapCalendarEndpoints();
 app.MapSessionEndpoints();
+app.MapMatchEndpoints();
 app.MapStatsEndpoints();
 app.MapTrainingEndpoints();
 app.MapSyncEndpoints();

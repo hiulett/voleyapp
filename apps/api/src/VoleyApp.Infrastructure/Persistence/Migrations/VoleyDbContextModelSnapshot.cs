@@ -206,6 +206,10 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("fundamental");
 
+                    b.Property<Guid?>("MatchId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("match_id");
+
                     b.Property<Guid>("PlayerId")
                         .HasColumnType("uuid")
                         .HasColumnName("player_id");
@@ -221,9 +225,13 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ServerSeq"));
 
-                    b.Property<Guid>("SessionId")
+                    b.Property<Guid?>("SessionId")
                         .HasColumnType("uuid")
                         .HasColumnName("session_id");
+
+                    b.Property<Guid?>("SessionPlanItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_plan_item_id");
 
                     b.Property<string>("VoidReason")
                         .HasMaxLength(300)
@@ -251,11 +259,20 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_action_entries_client_mutation_id")
                         .HasFilter("\"client_mutation_id\" IS NOT NULL");
 
+                    b.HasIndex("MatchId")
+                        .HasDatabaseName("ix_action_entries_match_id");
+
                     b.HasIndex("PlayerId")
                         .HasDatabaseName("ix_action_entries_player_id");
 
                     b.HasIndex("SessionId")
                         .HasDatabaseName("ix_action_entries_session_id");
+
+                    b.HasIndex("SessionPlanItemId")
+                        .HasDatabaseName("ix_action_entries_session_plan_item_id");
+
+                    b.HasIndex("AcademyId", "MatchId")
+                        .HasDatabaseName("ix_action_entries_academy_id_match_id");
 
                     b.HasIndex("AcademyId", "PlayerId")
                         .HasDatabaseName("ix_action_entries_academy_id_player_id");
@@ -263,7 +280,12 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.HasIndex("AcademyId", "SessionId")
                         .HasDatabaseName("ix_action_entries_academy_id_session_id");
 
-                    b.ToTable("action_entries", (string)null);
+                    b.ToTable("action_entries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_action_entries_activity", "(session_id IS NOT NULL) <> (match_id IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_action_entries_challenge_scope", "session_plan_item_id IS NULL OR (session_id IS NOT NULL AND match_id IS NULL)");
+                        });
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.Attendance", b =>
@@ -275,6 +297,10 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("AcademyId")
                         .HasColumnType("uuid")
                         .HasColumnName("academy_id");
+
+                    b.Property<Guid?>("MatchId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("match_id");
 
                     b.Property<string>("Note")
                         .HasMaxLength(500)
@@ -300,7 +326,7 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ServerSeq"));
 
-                    b.Property<Guid>("SessionId")
+                    b.Property<Guid?>("SessionId")
                         .HasColumnType("uuid")
                         .HasColumnName("session_id");
 
@@ -334,11 +360,20 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.HasIndex("AcademyId", "PlayerId")
                         .HasDatabaseName("ix_attendance_academy_id_player_id");
 
+                    b.HasIndex("MatchId", "PlayerId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_attendance_match_id_player_id")
+                        .HasFilter("\"match_id\" IS NOT NULL");
+
                     b.HasIndex("SessionId", "PlayerId")
                         .IsUnique()
-                        .HasDatabaseName("ix_attendance_session_id_player_id");
+                        .HasDatabaseName("ix_attendance_session_id_player_id")
+                        .HasFilter("\"session_id\" IS NOT NULL");
 
-                    b.ToTable("attendance", (string)null);
+                    b.ToTable("attendance", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_attendance_activity", "(session_id IS NOT NULL) <> (match_id IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.AttitudeEntry", b =>
@@ -912,13 +947,9 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VoleyApp.Domain.EffortEntry", b =>
                 {
-                    b.Property<Guid>("SessionId")
+                    b.Property<Guid>("Id")
                         .HasColumnType("uuid")
-                        .HasColumnName("session_id");
-
-                    b.Property<Guid>("PlayerId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("player_id");
+                        .HasColumnName("id");
 
                     b.Property<Guid>("AcademyId")
                         .HasColumnType("uuid")
@@ -927,6 +958,14 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.Property<int>("Effort")
                         .HasColumnType("integer")
                         .HasColumnName("effort");
+
+                    b.Property<Guid?>("MatchId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("match_id");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
 
                     b.Property<DateTimeOffset>("RecordedAt")
                         .HasColumnType("timestamp with time zone")
@@ -943,6 +982,10 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ServerSeq"));
 
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
@@ -952,7 +995,7 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("version");
 
-                    b.HasKey("SessionId", "PlayerId")
+                    b.HasKey("Id")
                         .HasName("pk_effort_entries");
 
                     b.HasIndex("PlayerId")
@@ -961,8 +1004,20 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.HasIndex("AcademyId", "PlayerId")
                         .HasDatabaseName("ix_effort_entries_academy_id_player_id");
 
+                    b.HasIndex("MatchId", "PlayerId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_effort_entries_match_id_player_id")
+                        .HasFilter("\"match_id\" IS NOT NULL");
+
+                    b.HasIndex("SessionId", "PlayerId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_effort_entries_session_id_player_id")
+                        .HasFilter("\"session_id\" IS NOT NULL");
+
                     b.ToTable("effort_entries", null, t =>
                         {
+                            t.HasCheckConstraint("ck_effort_entries_activity", "(session_id IS NOT NULL) <> (match_id IS NOT NULL)");
+
                             t.HasCheckConstraint("ck_effort_entries_effort", "effort BETWEEN 1 AND 10");
                         });
                 });
@@ -1992,6 +2047,120 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.ToTable("ledger_entries", (string)null);
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.Match", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("closed_at");
+
+                    b.Property<Guid?>("ClosedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("closed_by_user_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ended_at");
+
+                    b.Property<string>("Location")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("location");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("notes");
+
+                    b.Property<string>("Opponent")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("opponent");
+
+                    b.Property<int?>("OpponentScore")
+                        .HasColumnType("integer")
+                        .HasColumnName("opponent_score");
+
+                    b.Property<DateTimeOffset>("ScheduledEnd")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("scheduled_end");
+
+                    b.Property<DateTimeOffset>("ScheduledStart")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("scheduled_start");
+
+                    b.Property<long>("ServerSeq")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("server_seq");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ServerSeq"));
+
+                    b.Property<string>("SetsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("sets_json");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("TeamId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("team_id");
+
+                    b.Property<int?>("TeamScore")
+                        .HasColumnType("integer")
+                        .HasColumnName("team_score");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_matches");
+
+                    b.HasIndex("TeamId")
+                        .HasDatabaseName("ix_matches_team_id");
+
+                    b.HasIndex("AcademyId", "Status")
+                        .HasDatabaseName("ix_matches_academy_id_status");
+
+                    b.HasIndex("AcademyId", "TeamId", "ScheduledStart")
+                        .HasDatabaseName("ix_matches_academy_id_team_id_scheduled_start");
+
+                    b.ToTable("matches", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_matches_schedule", "scheduled_end > scheduled_start");
+                        });
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.MembershipRole", b =>
                 {
                     b.Property<Guid>("MembershipId")
@@ -2862,10 +3031,6 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("academy_id");
 
-                    b.Property<Guid?>("ChallengeDefinitionId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("challenge_definition_id");
-
                     b.Property<DateTimeOffset?>("ClosedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("closed_at");
@@ -2887,21 +3052,21 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasColumnName("ended_at");
 
                     b.Property<string>("Notes")
-                        .HasColumnType("text")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
                         .HasColumnName("notes");
 
-                    b.Property<Guid?>("OccurrenceId")
+                    b.Property<Guid?>("PlanTemplateId")
                         .HasColumnType("uuid")
-                        .HasColumnName("occurrence_id");
+                        .HasColumnName("plan_template_id");
 
-                    b.Property<string>("Opponent")
-                        .HasMaxLength(150)
-                        .HasColumnType("character varying(150)")
-                        .HasColumnName("opponent");
+                    b.Property<DateTimeOffset>("ScheduledEnd")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("scheduled_end");
 
-                    b.Property<int?>("OpponentScore")
-                        .HasColumnType("integer")
-                        .HasColumnName("opponent_score");
+                    b.Property<DateTimeOffset>("ScheduledStart")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("scheduled_start");
 
                     b.Property<long>("ServerSeq")
                         .ValueGeneratedOnAdd()
@@ -2910,17 +3075,7 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ServerSeq"));
 
-                    b.Property<string>("SessionType")
-                        .IsRequired()
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)")
-                        .HasColumnName("session_type");
-
-                    b.Property<string>("SetsJson")
-                        .HasColumnType("jsonb")
-                        .HasColumnName("sets_json");
-
-                    b.Property<DateTimeOffset>("StartedAt")
+                    b.Property<DateTimeOffset?>("StartedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("started_at");
 
@@ -2934,10 +3089,6 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("team_id");
 
-                    b.Property<int?>("TeamScore")
-                        .HasColumnType("integer")
-                        .HasColumnName("team_score");
-
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
@@ -2950,18 +3101,22 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_sessions");
 
-                    b.HasIndex("OccurrenceId")
-                        .IsUnique()
-                        .HasDatabaseName("ix_sessions_occurrence_id")
-                        .HasFilter("\"occurrence_id\" IS NOT NULL");
+                    b.HasIndex("PlanTemplateId")
+                        .HasDatabaseName("ix_sessions_plan_template_id");
 
                     b.HasIndex("TeamId")
                         .HasDatabaseName("ix_sessions_team_id");
 
-                    b.HasIndex("AcademyId", "TeamId", "StartedAt")
-                        .HasDatabaseName("ix_sessions_academy_id_team_id_started_at");
+                    b.HasIndex("AcademyId", "Status")
+                        .HasDatabaseName("ix_sessions_academy_id_status");
 
-                    b.ToTable("sessions", (string)null);
+                    b.HasIndex("AcademyId", "TeamId", "ScheduledStart")
+                        .HasDatabaseName("ix_sessions_academy_id_team_id_scheduled_start");
+
+                    b.ToTable("sessions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_sessions_schedule", "scheduled_end > scheduled_start");
+                        });
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.SessionPlanItem", b =>
@@ -2973,6 +3128,10 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("AcademyId")
                         .HasColumnType("uuid")
                         .HasColumnName("academy_id");
+
+                    b.Property<Guid?>("ChallengeDefinitionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("challenge_definition_id");
 
                     b.Property<DateTimeOffset?>("CompletedAt")
                         .HasColumnType("timestamp with time zone")
@@ -2998,6 +3157,12 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.Property<int?>("ElapsedSeconds")
                         .HasColumnType("integer")
                         .HasColumnName("elapsed_seconds");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -3038,6 +3203,9 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_session_plan_items");
 
+                    b.HasIndex("ChallengeDefinitionId")
+                        .HasDatabaseName("ix_session_plan_items_challenge_definition_id");
+
                     b.HasIndex("DrillId")
                         .HasDatabaseName("ix_session_plan_items_drill_id");
 
@@ -3046,15 +3214,17 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
                     b.ToTable("session_plan_items", null, t =>
                         {
-                            t.HasCheckConstraint("ck_session_plan_items_duration", "duration_seconds >= 1 AND rest_seconds >= 0 AND sets >= 1");
+                            t.HasCheckConstraint("ck_session_plan_items_challenge", "kind = 'Exercise' OR challenge_definition_id IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_session_plan_items_duration", "(kind = 'Exercise' AND duration_seconds >= 1 AND rest_seconds >= 0 AND sets >= 1) OR (kind = 'Challenge' AND duration_seconds >= 0 AND rest_seconds >= 0 AND sets >= 1)");
                         });
                 });
 
-            modelBuilder.Entity("VoleyApp.Domain.SessionPlayer", b =>
+            modelBuilder.Entity("VoleyApp.Domain.SessionPlanItemPlayer", b =>
                 {
-                    b.Property<Guid>("SessionId")
+                    b.Property<Guid>("SessionPlanItemId")
                         .HasColumnType("uuid")
-                        .HasColumnName("session_id");
+                        .HasColumnName("session_plan_item_id");
 
                     b.Property<Guid>("PlayerId")
                         .HasColumnType("uuid")
@@ -3064,9 +3234,39 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("academy_id");
 
+                    b.HasKey("SessionPlanItemId", "PlayerId")
+                        .HasName("pk_session_plan_item_players");
+
+                    b.HasIndex("AcademyId")
+                        .HasDatabaseName("ix_session_plan_item_players_academy_id");
+
+                    b.HasIndex("PlayerId")
+                        .HasDatabaseName("ix_session_plan_item_players_player_id");
+
+                    b.ToTable("session_plan_item_players", (string)null);
+                });
+
+            modelBuilder.Entity("VoleyApp.Domain.SessionPlayer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AcademyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("academy_id");
+
                     b.Property<bool>("CalledUp")
                         .HasColumnType("boolean")
                         .HasColumnName("called_up");
+
+                    b.Property<Guid?>("MatchId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("match_id");
+
+                    b.Property<Guid>("PlayerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("player_id");
 
                     b.Property<long>("ServerSeq")
                         .ValueGeneratedOnAdd()
@@ -3075,12 +3275,16 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ServerSeq"));
 
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
                     b.Property<long>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("bigint")
                         .HasColumnName("version");
 
-                    b.HasKey("SessionId", "PlayerId")
+                    b.HasKey("Id")
                         .HasName("pk_session_players");
 
                     b.HasIndex("PlayerId")
@@ -3089,7 +3293,20 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.HasIndex("AcademyId", "PlayerId")
                         .HasDatabaseName("ix_session_players_academy_id_player_id");
 
-                    b.ToTable("session_players", (string)null);
+                    b.HasIndex("MatchId", "PlayerId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_session_players_match_id_player_id")
+                        .HasFilter("\"match_id\" IS NOT NULL");
+
+                    b.HasIndex("SessionId", "PlayerId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_session_players_session_id_player_id")
+                        .HasFilter("\"session_id\" IS NOT NULL");
+
+                    b.ToTable("session_players", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_session_players_activity", "(session_id IS NOT NULL) <> (match_id IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.SyncConflict", b =>
@@ -3344,10 +3561,6 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(30)")
                         .HasColumnName("activity");
 
-                    b.Property<Guid?>("ChallengeDefinitionId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("challenge_definition_id");
-
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -3391,9 +3604,6 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_training_plans");
 
-                    b.HasIndex("ChallengeDefinitionId")
-                        .HasDatabaseName("ix_training_plans_challenge_definition_id");
-
                     b.HasIndex("AcademyId", "IsActive")
                         .HasDatabaseName("ix_training_plans_academy_id_is_active");
 
@@ -3413,6 +3623,10 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("academy_id");
 
+                    b.Property<Guid?>("ChallengeDefinitionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("challenge_definition_id");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -3429,6 +3643,12 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.Property<int>("DurationSeconds")
                         .HasColumnType("integer")
                         .HasColumnName("duration_seconds");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -3459,6 +3679,9 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_training_plan_items");
 
+                    b.HasIndex("ChallengeDefinitionId")
+                        .HasDatabaseName("ix_training_plan_items_challenge_definition_id");
+
                     b.HasIndex("DrillId")
                         .HasDatabaseName("ix_training_plan_items_drill_id");
 
@@ -3467,7 +3690,9 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
                     b.ToTable("training_plan_items", null, t =>
                         {
-                            t.HasCheckConstraint("ck_training_plan_items_duration", "duration_seconds >= 1 AND rest_seconds >= 0 AND sets >= 1");
+                            t.HasCheckConstraint("ck_training_plan_items_challenge", "kind = 'Exercise' OR challenge_definition_id IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_training_plan_items_duration", "(kind = 'Exercise' AND duration_seconds >= 1 AND rest_seconds >= 0 AND sets >= 1) OR (kind = 'Challenge' AND duration_seconds >= 0 AND rest_seconds >= 0 AND sets >= 1)");
                         });
                 });
 
@@ -3544,6 +3769,12 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VoleyApp.Domain.ActionEntry", b =>
                 {
+                    b.HasOne("VoleyApp.Domain.Match", null)
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_action_entries_matches_match_id");
+
                     b.HasOne("VoleyApp.Domain.Player", null)
                         .WithMany()
                         .HasForeignKey("PlayerId")
@@ -3555,12 +3786,23 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("SessionId")
                         .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
                         .HasConstraintName("fk_action_entries_sessions_session_id");
+
+                    b.HasOne("VoleyApp.Domain.SessionPlanItem", null)
+                        .WithMany()
+                        .HasForeignKey("SessionPlanItemId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_action_entries_session_plan_items_session_plan_item_id");
                 });
 
             modelBuilder.Entity("VoleyApp.Domain.Attendance", b =>
                 {
+                    b.HasOne("VoleyApp.Domain.Match", null)
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_attendance_matches_match_id");
+
                     b.HasOne("VoleyApp.Domain.Player", null)
                         .WithMany()
                         .HasForeignKey("PlayerId")
@@ -3572,7 +3814,6 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("SessionId")
                         .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
                         .HasConstraintName("fk_attendance_sessions_session_id");
                 });
 
@@ -3621,6 +3862,12 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VoleyApp.Domain.EffortEntry", b =>
                 {
+                    b.HasOne("VoleyApp.Domain.Match", null)
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_effort_entries_matches_match_id");
+
                     b.HasOne("VoleyApp.Domain.Player", null)
                         .WithMany()
                         .HasForeignKey("PlayerId")
@@ -3632,7 +3879,6 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("SessionId")
                         .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
                         .HasConstraintName("fk_effort_entries_sessions_session_id");
                 });
 
@@ -3812,6 +4058,16 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_ledger_entries_fees_fee_id");
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.Match", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Team", null)
+                        .WithMany()
+                        .HasForeignKey("TeamId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_matches_teams_team_id");
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.MembershipRole", b =>
                 {
                     b.HasOne("VoleyApp.Domain.AcademyMembership", null)
@@ -3954,11 +4210,11 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VoleyApp.Domain.Session", b =>
                 {
-                    b.HasOne("VoleyApp.Domain.EventOccurrence", null)
+                    b.HasOne("VoleyApp.Domain.TrainingPlan", null)
                         .WithMany()
-                        .HasForeignKey("OccurrenceId")
+                        .HasForeignKey("PlanTemplateId")
                         .OnDelete(DeleteBehavior.SetNull)
-                        .HasConstraintName("fk_sessions_event_occurrences_occurrence_id");
+                        .HasConstraintName("fk_sessions_training_plans_plan_template_id");
 
                     b.HasOne("VoleyApp.Domain.Team", null)
                         .WithMany()
@@ -3970,6 +4226,12 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VoleyApp.Domain.SessionPlanItem", b =>
                 {
+                    b.HasOne("VoleyApp.Domain.ChallengeDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("ChallengeDefinitionId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_session_plan_items_challenge_definitions_challenge_definiti");
+
                     b.HasOne("VoleyApp.Domain.Drill", null)
                         .WithMany()
                         .HasForeignKey("DrillId")
@@ -3984,8 +4246,31 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_session_plan_items_sessions_session_id");
                 });
 
+            modelBuilder.Entity("VoleyApp.Domain.SessionPlanItemPlayer", b =>
+                {
+                    b.HasOne("VoleyApp.Domain.Player", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_session_plan_item_players_players_player_id");
+
+                    b.HasOne("VoleyApp.Domain.SessionPlanItem", null)
+                        .WithMany()
+                        .HasForeignKey("SessionPlanItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_session_plan_item_players_session_plan_items_session_plan_i");
+                });
+
             modelBuilder.Entity("VoleyApp.Domain.SessionPlayer", b =>
                 {
+                    b.HasOne("VoleyApp.Domain.Match", null)
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_session_players_matches_match_id");
+
                     b.HasOne("VoleyApp.Domain.Player", null)
                         .WithMany()
                         .HasForeignKey("PlayerId")
@@ -3997,7 +4282,6 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("SessionId")
                         .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
                         .HasConstraintName("fk_session_players_sessions_session_id");
                 });
 
@@ -4047,12 +4331,6 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VoleyApp.Domain.TrainingPlan", b =>
                 {
-                    b.HasOne("VoleyApp.Domain.ChallengeDefinition", null)
-                        .WithMany()
-                        .HasForeignKey("ChallengeDefinitionId")
-                        .OnDelete(DeleteBehavior.SetNull)
-                        .HasConstraintName("fk_training_plans_challenge_definitions_challenge_definition_id");
-
                     b.HasOne("VoleyApp.Domain.Team", null)
                         .WithMany()
                         .HasForeignKey("TeamId")
@@ -4062,6 +4340,12 @@ namespace VoleyApp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VoleyApp.Domain.TrainingPlanItem", b =>
                 {
+                    b.HasOne("VoleyApp.Domain.ChallengeDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("ChallengeDefinitionId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_training_plan_items_challenge_definitions_challenge_definit");
+
                     b.HasOne("VoleyApp.Domain.Drill", null)
                         .WithMany()
                         .HasForeignKey("DrillId")

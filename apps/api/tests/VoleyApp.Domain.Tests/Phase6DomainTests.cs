@@ -32,20 +32,17 @@ public sealed class PlanningDomainTests
     }
 
     [Fact]
-    public void Plan_exige_nombre_y_reto_si_es_de_reto_medible()
+    public void Plan_exige_nombre_y_duracion_valida()
     {
-        Assert.Throws<ArgumentException>(() => TrainingPlan.Create(Guid.NewGuid(), null, " ", PlanActivity.Training, null, null, null, Guid.NewGuid(), Now));
-        Assert.Throws<ArgumentException>(() => TrainingPlan.Create(Guid.NewGuid(), null, "Plan", PlanActivity.MeasurableChallenge, null, null, null, Guid.NewGuid(), Now));
-        Assert.Throws<ArgumentException>(() => TrainingPlan.Create(Guid.NewGuid(), null, "Plan", PlanActivity.Training, null, 0, null, Guid.NewGuid(), Now));
+        Assert.Throws<ArgumentException>(() => TrainingPlan.Create(Guid.NewGuid(), null, " ", PlanActivity.Training, null, null, Guid.NewGuid(), Now));
+        Assert.Throws<ArgumentException>(() => TrainingPlan.Create(Guid.NewGuid(), null, "Plan", PlanActivity.Training, null, 0, Guid.NewGuid(), Now));
 
-        var challengeId = Guid.NewGuid();
-        var plan = TrainingPlan.Create(Guid.NewGuid(), null, "Reto de saque", PlanActivity.MeasurableChallenge, "10 saques", 20, challengeId, Guid.NewGuid(), Now);
-        Assert.Equal(PlanActivity.MeasurableChallenge, plan.Activity);
-        Assert.Equal(challengeId, plan.ChallengeDefinitionId);
-
-        plan.Update(null, "Reto de saque v2", PlanActivity.Training, null, 45, challengeId, Now.AddMinutes(1));
+        var plan = TrainingPlan.Create(Guid.NewGuid(), null, "Práctica con reto", PlanActivity.Training, "10 saques", 20, Guid.NewGuid(), Now);
         Assert.Equal(PlanActivity.Training, plan.Activity);
-        Assert.Null(plan.ChallengeDefinitionId);
+        Assert.Equal(20, plan.TargetMinutes);
+
+        plan.Update(null, "Práctica con reto v2", PlanActivity.MeasurableChallenge, null, 45, Now.AddMinutes(1));
+        Assert.Equal(PlanActivity.MeasurableChallenge, plan.Activity);
         Assert.Equal(45, plan.TargetMinutes);
         Assert.Equal(2, plan.Version);
     }
@@ -53,11 +50,13 @@ public sealed class PlanningDomainTests
     [Fact]
     public void Item_de_plan_y_ejecucion_con_temporizador()
     {
-        Assert.Throws<ArgumentException>(() => TrainingPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), null, "", null, 60, 30, 1, 0, Now));
-        Assert.Throws<ArgumentException>(() => TrainingPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), null, "Saque", null, 0, 30, 1, 0, Now));
-        Assert.Throws<ArgumentException>(() => SessionPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), null, "", null, 60, 30, 1, 0, Now));
+        Assert.Throws<ArgumentException>(() => TrainingPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), PlanItemKind.Exercise, null, null, "", null, 60, 30, 1, 0, Now));
+        Assert.Throws<ArgumentException>(() => TrainingPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), PlanItemKind.Exercise, null, null, "Saque", null, 0, 30, 1, 0, Now));
+        Assert.Throws<ArgumentException>(() => SessionPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), PlanItemKind.Exercise, null, null, "", null, 60, 30, 1, 0, Now));
+        // Un bloque de reto exige la definición del reto.
+        Assert.Throws<ArgumentException>(() => SessionPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), PlanItemKind.Challenge, null, null, "Reto", null, 0, 0, 1, 0, Now));
 
-        var item = SessionPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), null, " Calentamiento ", "5 minutos de trote", 480, 30, 2, 0, Now);
+        var item = SessionPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), PlanItemKind.Exercise, null, null, " Calentamiento ", "5 minutos de trote", 480, 30, 2, 0, Now);
         Assert.Equal("Calentamiento", item.Name);
         Assert.Equal(480, item.DurationSeconds);
         Assert.Equal(30, item.RestSeconds);
@@ -71,6 +70,14 @@ public sealed class PlanningDomainTests
         item.MarkRun(PlanItemStatus.Skipped, null, Now.AddMinutes(11), -5, Now.AddMinutes(11));
         Assert.Equal(PlanItemStatus.Skipped, item.Status);
         Assert.Equal(0, item.ElapsedSeconds);
+
+        var challengeId = Guid.NewGuid();
+        var challenge = SessionPlanItem.Create(Guid.NewGuid(), Guid.NewGuid(), PlanItemKind.Challenge, null, challengeId, "Reto de saque", null, 0, 0, 1, 1, Now);
+        Assert.Equal(PlanItemKind.Challenge, challenge.Kind);
+        Assert.Equal(challengeId, challenge.ChallengeDefinitionId);
+        Assert.Equal(0, challenge.DurationSeconds);
+        var restriction = SessionPlanItemPlayer.Create(Guid.NewGuid(), challenge.Id, Guid.NewGuid());
+        Assert.Equal(challenge.Id, restriction.SessionPlanItemId);
     }
 
     [Fact]

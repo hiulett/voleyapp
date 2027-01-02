@@ -10,21 +10,83 @@ namespace VoleyApp.Api.Endpoints;
 
 public sealed record DrillDto(Guid Id, string Name, string? Description, string Category, string? Focus, int DurationSeconds, int RestSeconds, int Sets, string? Repetitions, int? PlayersNeeded, bool IsActive);
 public sealed record DrillRequest(string Name, string? Description, string? Category, string? Focus, int DurationSeconds, int RestSeconds, int Sets, string? Repetitions, int? PlayersNeeded);
-public sealed record PlanItemInput(Guid? DrillId, string Name, string? Description, int DurationSeconds, int RestSeconds, int Sets);
-public sealed record TrainingPlanRequest(Guid? TeamId, string Name, string Activity, string? Description, int? TargetMinutes, Guid? ChallengeDefinitionId, PlanItemInput[] Items);
-public sealed record TrainingPlanItemDto(Guid Id, Guid? DrillId, string Name, string? Description, int DurationSeconds, int RestSeconds, int Sets, int SortOrder);
-public sealed record TrainingPlanSummaryDto(Guid Id, Guid? TeamId, string Name, string Activity, string? Description, int? TargetMinutes, Guid? ChallengeDefinitionId, int TotalSeconds, int ItemCount, bool IsActive);
-public sealed record TrainingPlanDto(Guid Id, Guid? TeamId, string Name, string Activity, string? Description, int? TargetMinutes, Guid? ChallengeDefinitionId, int TotalSeconds, int ItemCount, TrainingPlanItemDto[] Items);
-public sealed record PlanItemDto(Guid Id, Guid? DrillId, string Name, string? Description, int DurationSeconds, int RestSeconds, int Sets, int SortOrder, string Status, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt, int? ElapsedSeconds);
+
+public sealed record PlanItemInput(
+    Guid? DrillId,
+    string Name,
+    string? Description,
+    int DurationSeconds,
+    int RestSeconds,
+    int Sets,
+    string? Kind = null,
+    Guid? ChallengeDefinitionId = null,
+    Guid? Id = null,
+    Guid[]? RestrictedPlayerIds = null);
+
+public sealed record TrainingPlanRequest(Guid? TeamId, string Name, string Activity, string? Description, int? TargetMinutes, PlanItemInput[] Items);
+
+public sealed record TrainingPlanItemDto(
+    Guid Id,
+    Guid? DrillId,
+    string Name,
+    string? Description,
+    int DurationSeconds,
+    int RestSeconds,
+    int Sets,
+    int SortOrder,
+    string Kind,
+    Guid? ChallengeDefinitionId);
+
+public sealed record TrainingPlanSummaryDto(
+    Guid Id,
+    Guid? TeamId,
+    string Name,
+    string Activity,
+    string? Description,
+    int? TargetMinutes,
+    int TotalSeconds,
+    int ItemCount,
+    int ChallengeCount,
+    bool IsActive);
+
+public sealed record TrainingPlanDto(
+    Guid Id,
+    Guid? TeamId,
+    string Name,
+    string Activity,
+    string? Description,
+    int? TargetMinutes,
+    int TotalSeconds,
+    int ItemCount,
+    int ChallengeCount,
+    TrainingPlanItemDto[] Items);
+
+public sealed record PlanItemDto(
+    Guid Id,
+    Guid? DrillId,
+    string Name,
+    string? Description,
+    int DurationSeconds,
+    int RestSeconds,
+    int Sets,
+    int SortOrder,
+    string Status,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? CompletedAt,
+    int? ElapsedSeconds,
+    string Kind,
+    Guid? ChallengeDefinitionId,
+    Guid[] RestrictedPlayerIds,
+    int? ChallengeAttempts);
+
 public sealed record SessionPlanDto(Guid SessionId, int TotalSeconds, PlanItemDto[] Items);
 public sealed record SaveSessionPlanRequest(PlanItemInput[] Items);
 public sealed record PlanRunInput(Guid ItemId, string Status, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt, int? ElapsedSeconds);
 public sealed record SavePlanRunRequest(PlanRunInput[] Items);
 
 /// <summary>
-/// Planificador de entrenamientos: biblioteca de ejercicios (drills), plantillas de plan reutilizables
-/// (por actividad: entrenamiento, práctica libre, individual, partido o reto medible) y el plan de cada sesión
-/// con su estado de ejecución (temporizador de trabajo y descanso).
+/// Planificación de prácticas: biblioteca de ejercicios (drills) y retos medibles, plantillas de práctica
+/// reutilizables (ejercicios + retos, sin partidos) y el plan de cada sesión con su estado de ejecución.
 /// </summary>
 public static class PlanningEndpoints
 {
@@ -83,12 +145,7 @@ public static class PlanningEndpoints
             throw new ApiException(400, "Equipo no encontrado en la academia.");
         }
 
-        if (!ac.IsAdmin && !mustBeCoach && !await ac.IsStaffOfTeamAsync(teamId.Value, ct))
-        {
-            throw new ApiException(403, "No tienes permisos sobre este equipo.");
-        }
-
-        if (!ac.IsAdmin && mustBeCoach && !await ac.IsStaffOfTeamAsync(teamId.Value, ct))
+        if (!ac.IsAdmin && !await ac.IsStaffOfTeamAsync(teamId.Value, ct))
         {
             throw new ApiException(403, "No tienes permisos sobre este equipo.");
         }
@@ -167,16 +224,20 @@ public static class PlanningEndpoints
         return Results.NoContent();
     }
 
-    // ------------------------------------------------------------------ planes (plantillas)
+    // ------------------------------------------------------------------ planes (plantillas de práctica)
 
     private static TrainingPlanSummaryDto ToSummary(TrainingPlan p, List<TrainingPlanItem> items) => new(
-        p.Id, p.TeamId, p.Name, p.Activity.ToString(), p.Description, p.TargetMinutes, p.ChallengeDefinitionId,
-        items.Sum(i => i.DurationSeconds), items.Count, p.IsActive);
+        p.Id, p.TeamId, p.Name, p.Activity.ToString(), p.Description, p.TargetMinutes,
+        items.Sum(i => i.DurationSeconds * i.Sets + i.RestSeconds * i.Sets), items.Count,
+        items.Count(i => i.Kind == PlanItemKind.Challenge), p.IsActive);
 
     private static TrainingPlanDto ToDto(TrainingPlan p, List<TrainingPlanItem> items) => new(
-        p.Id, p.TeamId, p.Name, p.Activity.ToString(), p.Description, p.TargetMinutes, p.ChallengeDefinitionId,
-        items.Sum(i => i.DurationSeconds), items.Count,
-        items.OrderBy(i => i.SortOrder).Select(i => new TrainingPlanItemDto(i.Id, i.DrillId, i.Name, i.Description, i.DurationSeconds, i.RestSeconds, i.Sets, i.SortOrder)).ToArray());
+        p.Id, p.TeamId, p.Name, p.Activity.ToString(), p.Description, p.TargetMinutes,
+        items.Sum(i => i.DurationSeconds * i.Sets + i.RestSeconds * i.Sets), items.Count,
+        items.Count(i => i.Kind == PlanItemKind.Challenge),
+        items.OrderBy(i => i.SortOrder).Select(i => new TrainingPlanItemDto(
+            i.Id, i.DrillId, i.Name, i.Description, i.DurationSeconds, i.RestSeconds, i.Sets, i.SortOrder,
+            i.Kind.ToString(), i.ChallengeDefinitionId)).ToArray());
 
     private static async Task<TrainingPlan> LoadPlanAsync(VoleyDbContext db, AcademyContext ac, Guid id, CancellationToken ct)
     {
@@ -214,9 +275,9 @@ public static class PlanningEndpoints
 
         if (!string.IsNullOrWhiteSpace(activity))
         {
-            if (!Enum.TryParse<PlanActivity>(activity, ignoreCase: true, out var parsedActivity))
+            if (!Enum.TryParse<PlanActivity>(activity, ignoreCase: true, out var parsedActivity) || !Enum.IsDefined(parsedActivity))
             {
-                throw new ApiException(400, "Actividad inválida. Use Training, PracticeFree, Individual, Match o MeasurableChallenge.");
+                throw new ApiException(400, "Actividad inválida. Use Training, PracticeFree, Individual o MeasurableChallenge.");
             }
 
             query = query.Where(p => p.Activity == parsedActivity);
@@ -239,11 +300,26 @@ public static class PlanningEndpoints
         return Results.Ok(ToDto(plan, items));
     }
 
+    private static PlanItemKind ParseKind(string? kind)
+    {
+        if (string.IsNullOrWhiteSpace(kind))
+        {
+            return PlanItemKind.Exercise;
+        }
+
+        if (!Enum.TryParse<PlanItemKind>(kind, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+        {
+            throw new ApiException(400, "Tipo de bloque inválido. Use Exercise o Challenge.");
+        }
+
+        return parsed;
+    }
+
     private static async Task<List<TrainingPlanItem>> BuildPlanItemsAsync(VoleyDbContext db, AcademyContext ac, Guid planId, PlanItemInput[] inputs, DateTimeOffset now, CancellationToken ct)
     {
         if (inputs.Length > 60)
         {
-            throw new ApiException(400, "El plan admite como máximo 60 ejercicios.");
+            throw new ApiException(400, "El plan admite como máximo 60 bloques.");
         }
 
         var drillIds = inputs.Where(i => i.DrillId is not null).Select(i => i.DrillId!.Value).Distinct().ToList();
@@ -256,13 +332,28 @@ public static class PlanningEndpoints
             }
         }
 
+        var challengeIds = inputs.Where(i => i.ChallengeDefinitionId is not null).Select(i => i.ChallengeDefinitionId!.Value).Distinct().ToList();
+        if (challengeIds.Count > 0)
+        {
+            var existing = await db.ChallengeDefinitions.AsNoTracking()
+                .Where(c => challengeIds.Contains(c.Id) && c.AcademyId == ac.AcademyId && c.IsActive)
+                .Select(c => c.Id).ToListAsync(ct);
+            if (existing.Count != challengeIds.Count)
+            {
+                throw new ApiException(400, "Algún reto medible no existe o está inactivo.");
+            }
+        }
+
         var items = new List<TrainingPlanItem>();
         try
         {
             for (var i = 0; i < inputs.Length; i++)
             {
                 var input = inputs[i];
-                items.Add(TrainingPlanItem.Create(ac.AcademyId, planId, input.DrillId, input.Name, input.Description, input.DurationSeconds, input.RestSeconds, input.Sets, i, now));
+                var kind = ParseKind(input.Kind);
+                items.Add(TrainingPlanItem.Create(
+                    ac.AcademyId, planId, kind, input.DrillId, input.ChallengeDefinitionId, input.Name, input.Description,
+                    input.DurationSeconds, kind == PlanItemKind.Challenge ? 0 : input.RestSeconds, kind == PlanItemKind.Challenge ? 1 : input.Sets, i, now));
             }
         }
         catch (ArgumentException ex)
@@ -273,12 +364,11 @@ public static class PlanningEndpoints
         return items;
     }
 
-    private static async Task<PlanActivity> ParseActivityAsync(string? activity)
+    private static PlanActivity ParseActivity(string? activity)
     {
-        await Task.CompletedTask;
         if (!Enum.TryParse<PlanActivity>(activity, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
         {
-            throw new ApiException(400, "Actividad inválida. Use Training, PracticeFree, Individual, Match o MeasurableChallenge.");
+            throw new ApiException(400, "Actividad inválida. Use Training, PracticeFree, Individual o MeasurableChallenge.");
         }
 
         return parsed;
@@ -291,18 +381,13 @@ public static class PlanningEndpoints
     {
         await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
         await RequireTeamAccessAsync(db, ac, req.TeamId, mustBeCoach: true, ct);
-        var activity = await ParseActivityAsync(req.Activity);
-        if (activity == PlanActivity.MeasurableChallenge && req.ChallengeDefinitionId is not null
-            && !await db.ChallengeDefinitions.AnyAsync(c => c.Id == req.ChallengeDefinitionId && c.IsActive && c.AcademyId == ac.AcademyId, ct))
-        {
-            throw new ApiException(400, "La definición del reto no existe o está inactiva.");
-        }
+        var activity = ParseActivity(req.Activity);
 
         var now = clock.UtcNow;
         TrainingPlan plan;
         try
         {
-            plan = TrainingPlan.Create(ac.AcademyId, req.TeamId, req.Name, activity, req.Description, req.TargetMinutes, req.ChallengeDefinitionId, ac.UserId, now);
+            plan = TrainingPlan.Create(ac.AcademyId, req.TeamId, req.Name, activity, req.Description, req.TargetMinutes, ac.UserId, now);
         }
         catch (ArgumentException ex)
         {
@@ -332,17 +417,12 @@ public static class PlanningEndpoints
         await ac.LoadFromRequestAsync(principal.UserId(), http, ct);
         var plan = await LoadPlanAsync(db, ac, id, ct);
         await RequireTeamAccessAsync(db, ac, req.TeamId, mustBeCoach: true, ct);
-        var activity = await ParseActivityAsync(req.Activity);
-        if (activity == PlanActivity.MeasurableChallenge && req.ChallengeDefinitionId is not null
-            && !await db.ChallengeDefinitions.AnyAsync(c => c.Id == req.ChallengeDefinitionId && c.IsActive && c.AcademyId == ac.AcademyId, ct))
-        {
-            throw new ApiException(400, "La definición del reto no existe o está inactiva.");
-        }
+        var activity = ParseActivity(req.Activity);
 
         var now = clock.UtcNow;
         try
         {
-            plan.Update(req.TeamId, req.Name, activity, req.Description, req.TargetMinutes, req.ChallengeDefinitionId, now);
+            plan.Update(req.TeamId, req.Name, activity, req.Description, req.TargetMinutes, now);
         }
         catch (ArgumentException ex)
         {
@@ -385,10 +465,12 @@ public static class PlanningEndpoints
         var sourceItems = await db.TrainingPlanItems.AsNoTracking().Where(i => i.PlanId == source.Id).OrderBy(i => i.SortOrder).ToListAsync(ct);
 
         var now = clock.UtcNow;
-        var copy = TrainingPlan.Create(ac.AcademyId, source.TeamId, $"{source.Name} (copia)", source.Activity, source.Description, source.TargetMinutes, source.ChallengeDefinitionId, ac.UserId, now);
+        var copy = TrainingPlan.Create(ac.AcademyId, source.TeamId, $"{source.Name} (copia)", source.Activity, source.Description, source.TargetMinutes, ac.UserId, now);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.TrainingPlans.Add(copy);
-        var items = sourceItems.Select((i, index) => TrainingPlanItem.Create(ac.AcademyId, copy.Id, i.DrillId, i.Name, i.Description, i.DurationSeconds, i.RestSeconds, i.Sets, index, now)).ToList();
+        var items = sourceItems.Select((i, index) => TrainingPlanItem.Create(
+            ac.AcademyId, copy.Id, i.Kind, i.DrillId, i.ChallengeDefinitionId, i.Name, i.Description, i.DurationSeconds,
+            i.RestSeconds, i.Sets, index, now)).ToList();
         db.TrainingPlanItems.AddRange(items);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -415,10 +497,26 @@ public static class PlanningEndpoints
             .Where(i => i.SessionId == sessionId)
             .OrderBy(i => i.SortOrder)
             .ToListAsync(ct);
+        var itemIds = items.Select(i => i.Id).ToList();
+        var restrictions = itemIds.Count == 0
+            ? []
+            : await db.SessionPlanItemPlayers.AsNoTracking()
+                .Where(p => itemIds.Contains(p.SessionPlanItemId))
+                .ToListAsync(ct);
+        var challengeIds = items.Where(i => i.ChallengeDefinitionId != null).Select(i => i.ChallengeDefinitionId!.Value).Distinct().ToList();
+        var attempts = challengeIds.Count == 0
+            ? new Dictionary<Guid, int>()
+            : await db.ChallengeDefinitions.AsNoTracking()
+                .Where(c => challengeIds.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, c => c.Attempts, ct);
         return new SessionPlanDto(
             sessionId,
-            items.Sum(i => i.DurationSeconds),
-            items.Select(i => new PlanItemDto(i.Id, i.DrillId, i.Name, i.Description, i.DurationSeconds, i.RestSeconds, i.Sets, i.SortOrder, i.Status.ToString(), i.StartedAt, i.CompletedAt, i.ElapsedSeconds)).ToArray());
+            items.Sum(i => i.DurationSeconds * i.Sets + i.RestSeconds * i.Sets),
+            items.Select(i => new PlanItemDto(
+                i.Id, i.DrillId, i.Name, i.Description, i.DurationSeconds, i.RestSeconds, i.Sets, i.SortOrder,
+                i.Status.ToString(), i.StartedAt, i.CompletedAt, i.ElapsedSeconds, i.Kind.ToString(), i.ChallengeDefinitionId,
+                restrictions.Where(r => r.SessionPlanItemId == i.Id).Select(r => r.PlayerId).ToArray(),
+                i.ChallengeDefinitionId is not null ? attempts.GetValueOrDefault(i.ChallengeDefinitionId.Value) : null)).ToArray());
     }
 
     private static async Task<IResult> GetSessionPlan(
@@ -442,7 +540,7 @@ public static class PlanningEndpoints
         var inputs = req.Items ?? [];
         if (inputs.Length > 60)
         {
-            throw new ApiException(400, "El plan admite como máximo 60 ejercicios.");
+            throw new ApiException(400, "El plan admite como máximo 60 bloques.");
         }
 
         var drillIds = inputs.Where(i => i.DrillId is not null).Select(i => i.DrillId!.Value).Distinct().ToList();
@@ -455,27 +553,110 @@ public static class PlanningEndpoints
             }
         }
 
-        var now = clock.UtcNow;
-        var items = new List<SessionPlanItem>();
-        try
+        var challengeIds = inputs.Where(i => i.ChallengeDefinitionId is not null).Select(i => i.ChallengeDefinitionId!.Value).Distinct().ToList();
+        if (challengeIds.Count > 0)
         {
-            for (var i = 0; i < inputs.Length; i++)
+            var existing = await db.ChallengeDefinitions.AsNoTracking()
+                .Where(c => challengeIds.Contains(c.Id) && c.AcademyId == ac.AcademyId && c.IsActive)
+                .Select(c => c.Id).ToListAsync(ct);
+            if (existing.Count != challengeIds.Count)
             {
-                var input = inputs[i];
-                items.Add(SessionPlanItem.Create(ac.AcademyId, sessionId, input.DrillId, input.Name, input.Description, input.DurationSeconds, input.RestSeconds, input.Sets, i, now));
+                throw new ApiException(400, "Algún reto medible no existe o está inactivo.");
             }
         }
-        catch (ArgumentException ex)
+
+        var rosterIds = (await db.SessionPlayers.AsNoTracking()
+            .Where(sp => sp.SessionId == sessionId)
+            .Select(sp => sp.PlayerId)
+            .ToListAsync(ct)).ToHashSet();
+
+        var now = clock.UtcNow;
+        var existingItems = await db.SessionPlanItems.Where(i => i.SessionId == sessionId).ToListAsync(ct);
+        var existingById = existingItems.ToDictionary(i => i.Id);
+        var existingItemIds = existingItems.Select(i => i.Id).ToList();
+        if (existingItemIds.Count > 0)
         {
-            throw new ApiException(400, "Datos del plan inválidos.", ex.Message);
+            await db.SessionPlanItemPlayers.Where(p => existingItemIds.Contains(p.SessionPlanItemId)).ExecuteDeleteAsync(ct);
+        }
+        var actionCounts = await db.ActionEntries.AsNoTracking()
+            .Where(a => a.SessionId == sessionId && a.SessionPlanItemId != null)
+            .GroupBy(a => a.SessionPlanItemId!.Value)
+            .Select(g => new { ItemId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.ItemId, x => x.Count, ct);
+
+        var keepIds = inputs.Where(i => i.Id is not null).Select(i => i.Id!.Value).ToHashSet();
+        var toRemove = existingItems.Where(i => !keepIds.Contains(i.Id)).ToList();
+        if (toRemove.Any(i => actionCounts.GetValueOrDefault(i.Id) > 0))
+        {
+            throw new ApiException(409, "No puedes quitar un reto que ya tiene intentos registrados.");
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.SessionPlanItems.Where(i => i.SessionId == sessionId).ExecuteDeleteAsync(ct);
-        db.SessionPlanItems.AddRange(items);
+        if (toRemove.Count > 0)
+        {
+            db.SessionPlanItems.RemoveRange(toRemove);
+        }
+
+        for (var i = 0; i < inputs.Length; i++)
+        {
+            var input = inputs[i];
+            var kind = ParseKind(input.Kind);
+            var restricted = (input.RestrictedPlayerIds ?? []).Distinct().ToList();
+            foreach (var playerId in restricted)
+            {
+                if (!rosterIds.Contains(playerId))
+                {
+                    throw new ApiException(400, "Una jugadora de la restricción del reto no está convocada a la sesión.");
+                }
+            }
+
+            if (input.Id is not null && existingById.TryGetValue(input.Id.Value, out var existing))
+            {
+                if (existing.Kind != kind)
+                {
+                    throw new ApiException(400, "No se puede cambiar el tipo de un bloque existente.");
+                }
+
+                try
+                {
+                    existing.UpdateDetails(input.Name, input.Description, input.DurationSeconds,
+                        kind == PlanItemKind.Challenge ? 0 : input.RestSeconds, kind == PlanItemKind.Challenge ? 1 : input.Sets, i, now);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new ApiException(400, "Datos del plan inválidos.", ex.Message);
+                }
+
+                foreach (var playerId in restricted)
+                {
+                    db.SessionPlanItemPlayers.Add(SessionPlanItemPlayer.Create(ac.AcademyId, existing.Id, playerId));
+                }
+            }
+            else
+            {
+                SessionPlanItem item;
+                try
+                {
+                    item = SessionPlanItem.Create(
+                        ac.AcademyId, sessionId, kind, input.DrillId, input.ChallengeDefinitionId, input.Name, input.Description,
+                        input.DurationSeconds, kind == PlanItemKind.Challenge ? 0 : input.RestSeconds, kind == PlanItemKind.Challenge ? 1 : input.Sets, i, now);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new ApiException(400, "Datos del plan inválidos.", ex.Message);
+                }
+
+                db.SessionPlanItems.Add(item);
+                foreach (var playerId in restricted)
+                {
+                    db.SessionPlanItemPlayers.Add(SessionPlanItemPlayer.Create(ac.AcademyId, item.Id, playerId));
+                }
+            }
+        }
+
         await audit.LogAsync(
             ac.AcademyId, ac.UserId, ac.MembershipId, "session.plan_saved", "session", sessionId.ToString(),
-            after: new { Items = items.Count, TotalSeconds = items.Sum(i => i.DurationSeconds) },
+            after: new { Items = inputs.Length, Challenges = inputs.Count(i => ParseKind(i.Kind) == PlanItemKind.Challenge) },
             ip: http.ClientIp(), userAgent: http.UserAgent(), cancellationToken: ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -483,7 +664,7 @@ public static class PlanningEndpoints
         return Results.Ok(await BuildSessionPlanAsync(db, sessionId, ct));
     }
 
-    /// <summary>Guarda el resultado de ejecutar los ejercicios con el temporizador (hecho / saltado / tiempo real).</summary>
+    /// <summary>Guarda el resultado de ejecutar los bloques con el temporizador (hecho / saltado / tiempo real).</summary>
     private static async Task<IResult> SavePlanRun(
         Guid sessionId,
         SavePlanRunRequest req,

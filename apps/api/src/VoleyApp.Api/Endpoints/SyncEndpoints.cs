@@ -37,15 +37,17 @@ public sealed record EventSyncDto(Guid Id, Guid TeamId, string Type, string Titl
 
 public sealed record OccurrenceSyncDto(Guid Id, Guid EventId, Guid TeamId, DateTimeOffset OriginallyStartsAt, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string? Location, string Status, string? ChangeReason, long Version);
 
-public sealed record SessionSyncDto(Guid Id, Guid TeamId, Guid? OccurrenceId, string SessionType, string Status, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, Guid? ChallengeDefinitionId, string? Opponent, string? SetsJson, int? TeamScore, int? OpponentScore, string? Notes, long Version);
+public sealed record SessionSyncDto(Guid Id, Guid TeamId, string Status, DateTimeOffset ScheduledStart, DateTimeOffset ScheduledEnd, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, Guid? PlanTemplateId, string? Notes, long Version);
 
-public sealed record SessionPlayerSyncDto(Guid SessionId, Guid PlayerId, bool CalledUp, long Version);
+public sealed record MatchSyncDto(Guid Id, Guid TeamId, string Opponent, string? Location, string Status, DateTimeOffset ScheduledStart, DateTimeOffset ScheduledEnd, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, int? TeamScore, int? OpponentScore, string? SetsJson, string? Notes, long Version);
 
-public sealed record AttendanceSyncDto(Guid Id, Guid SessionId, Guid PlayerId, string Status, string? Note, string Source, long Version);
+public sealed record SessionPlayerSyncDto(Guid Id, Guid? SessionId, Guid? MatchId, Guid PlayerId, bool CalledUp, long Version);
 
-public sealed record ActionSyncDto(Guid Id, Guid SessionId, Guid PlayerId, string Fundamental, int Rating, string? Zone, DateTimeOffset ClientCreatedAt, DateTimeOffset? VoidedAt);
+public sealed record AttendanceSyncDto(Guid Id, Guid? SessionId, Guid? MatchId, Guid PlayerId, string Status, string? Note, string Source, long Version);
 
-public sealed record EffortSyncDto(Guid SessionId, Guid PlayerId, int Effort, long Version);
+public sealed record ActionSyncDto(Guid Id, Guid? SessionId, Guid? MatchId, Guid? SessionPlanItemId, Guid PlayerId, string Fundamental, int Rating, string? Zone, DateTimeOffset ClientCreatedAt, DateTimeOffset? VoidedAt);
+
+public sealed record EffortSyncDto(Guid Id, Guid? SessionId, Guid? MatchId, Guid PlayerId, int Effort, long Version);
 
 public sealed record ChallengeSyncDto(Guid Id, string Name, string? Description, string? Fundamental, int Attempts, string Protocol, string? Unit, bool IsActive);
 
@@ -59,17 +61,23 @@ public static class SyncEndpoints
 {
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
 
-    private sealed record AttendancePayload(Guid SessionId, Guid PlayerId, string Status, string? Note, string? Source);
+    private sealed record AttendancePayload(Guid? SessionId, Guid? MatchId, Guid PlayerId, string Status, string? Note, string? Source);
 
-    private sealed record ActionPayload(Guid SessionId, Guid PlayerId, string Fundamental, int Rating, string? Zone, DateTimeOffset? ClientCreatedAt);
+    private sealed record ActionPayload(Guid? SessionId, Guid? MatchId, Guid? SessionPlanItemId, Guid PlayerId, string Fundamental, int Rating, string? Zone, DateTimeOffset? ClientCreatedAt);
 
-    private sealed record SessionCreatePayload(Guid TeamId, Guid? OccurrenceId, string SessionType, DateTimeOffset? StartedAt, Guid? ChallengeDefinitionId, string? Opponent, string? Notes);
+    private sealed record SessionCreatePayload(Guid TeamId, DateTimeOffset? ScheduledStart, DateTimeOffset? ScheduledEnd, bool StartNow, string? Notes);
+
+    private sealed record MatchCreatePayload(Guid TeamId, string Opponent, string? Location, DateTimeOffset? ScheduledStart, DateTimeOffset? ScheduledEnd, bool StartNow, string? Notes);
+
+    private sealed record MatchDetailsPayload(string? Opponent, string? Location, DateTimeOffset? ScheduledStart, DateTimeOffset? ScheduledEnd, string? Notes, string? SetsJson, int? TeamScore, int? OpponentScore);
 
     private sealed record VoidPayload(string? Reason);
 
-    private sealed record SessionPlayerPayload(Guid SessionId, Guid PlayerId, bool CalledUp);
+    private sealed record SessionPlayerPayload(Guid? SessionId, Guid? MatchId, Guid PlayerId, bool CalledUp);
 
-    private sealed record EffortPayload(Guid SessionId, Guid PlayerId, int Effort);
+    private sealed record EffortPayload(Guid? SessionId, Guid? MatchId, Guid PlayerId, int Effort);
+
+    private sealed record ActivityRef(Guid Id, bool IsMatch, Guid TeamId, bool IsOpen);
 
     public static void MapSyncEndpoints(this IEndpointRouteBuilder app)
     {
@@ -135,7 +143,7 @@ public static class SyncEndpoints
             try
             {
                 // Cada mutación es atómica (entidad + registro de idempotencia) y puede bloquear filas para
-                // serializar anotaciones concurrentes de varias personas sobre la misma sesión.
+                // serializar anotaciones concurrentes de varias personas sobre la misma práctica.
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
                 result = await ApplyOneAsync(ac, db, audit, feeService, mutation, entity, op, deviceId, teamIds, now, ct);
                 db.ProcessedMutations.Add(ProcessedMutation.Create(
@@ -186,6 +194,27 @@ public static class SyncEndpoints
             }
         }
 
+        async Task<ActivityRef> ResolveActivityAsync(Guid? sessionId, Guid? matchId)
+        {
+            if ((sessionId is null) == (matchId is null))
+            {
+                throw new ApiException(400, "El registro debe indicar una sesión o un partido (exactamente uno).");
+            }
+
+            if (sessionId is not null)
+            {
+                var session = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId.Value, ct)
+                    ?? throw new ApiException(404, "Sesión no encontrada.");
+                RequireTeam(session.TeamId);
+                return new ActivityRef(session.Id, false, session.TeamId, session.Status == SessionStatus.InProgress);
+            }
+
+            var match = await db.Matches.AsNoTracking().FirstOrDefaultAsync(x => x.Id == matchId!.Value, ct)
+                ?? throw new ApiException(404, "Partido no encontrado.");
+            RequireTeam(match.TeamId);
+            return new ActivityRef(match.Id, true, match.TeamId, match.Status == MatchStatus.InProgress);
+        }
+
         async Task<Session> SessionOf(Guid sessionId)
         {
             var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId, ct)
@@ -193,6 +222,18 @@ public static class SyncEndpoints
             RequireTeam(session.TeamId);
             return session;
         }
+
+        async Task<Match> MatchOf(Guid matchId)
+        {
+            var match = await db.Matches.FirstOrDefaultAsync(x => x.Id == matchId, ct)
+                ?? throw new ApiException(404, "Partido no encontrado.");
+            RequireTeam(match.TeamId);
+            return match;
+        }
+
+        async Task<bool> IsRosteredAsync(ActivityRef activity, Guid playerId) => activity.IsMatch
+            ? await db.SessionPlayers.AnyAsync(sp => sp.MatchId == activity.Id && sp.PlayerId == playerId, ct)
+            : await db.SessionPlayers.AnyAsync(sp => sp.SessionId == activity.Id && sp.PlayerId == playerId, ct);
 
         switch (entity)
         {
@@ -213,87 +254,43 @@ public static class SyncEndpoints
                         throw new ApiException(404, "Equipo no encontrado.");
                     }
 
-                    if (!Enum.TryParse<SessionType>(p.SessionType, ignoreCase: true, out var sessionType))
-                    {
-                        throw new ApiException(400, "Tipo de sesión inválido.");
-                    }
-
-                    EventOccurrence? occurrence = null;
-                    var startedAt = p.StartedAt ?? now;
-                    if (p.OccurrenceId is not null)
-                    {
-                        occurrence = await db.EventOccurrences.FirstOrDefaultAsync(o => o.Id == p.OccurrenceId, ct)
-                            ?? throw new ApiException(404, "Ocurrencia no encontrada.");
-                        if (occurrence.TeamId != p.TeamId)
-                        {
-                            throw new ApiException(400, "La ocurrencia no pertenece al equipo.");
-                        }
-
-                        if (occurrence.Status == OccurrenceStatus.Cancelled)
-                        {
-                            throw new ApiException(409, "La ocurrencia está cancelada.");
-                        }
-
-                        if (await db.Sessions.AnyAsync(s => s.OccurrenceId == occurrence.Id, ct))
-                        {
-                            throw new ApiException(409, "La ocurrencia ya tiene una sesión creada.");
-                        }
-
-                        startedAt = p.StartedAt ?? occurrence.StartsAt;
-                    }
-
-                    if (sessionType == SessionType.MeasurableChallenge
-                        && (p.ChallengeDefinitionId is null || !await db.ChallengeDefinitions.AnyAsync(c => c.Id == p.ChallengeDefinitionId && c.IsActive, ct)))
-                    {
-                        throw new ApiException(400, "El reto medible requiere una definición de reto activa.");
-                    }
-
+                    var (start, end) = ActivityHelpers.ResolveWindow(p.ScheduledStart, p.ScheduledEnd, p.StartNow, now);
                     var session = Session.Create(
-                        ac.AcademyId, p.TeamId, occurrence?.Id, sessionType, startedAt, ac.UserId, now,
-                        sessionType == SessionType.MeasurableChallenge ? p.ChallengeDefinitionId : null,
-                        p.Opponent, p.Notes, m.EntityId);
+                        ac.AcademyId, p.TeamId, start, end, p.StartNow, p.Notes, null, ac.UserId, now, m.EntityId);
                     db.Sessions.Add(session);
-
-                    var today = DateOnly.FromDateTime(startedAt.UtcDateTime);
-                    var roster = await (
-                        from tp in db.TeamPlayers
-                        join pl in db.Players on tp.PlayerId equals pl.Id
-                        where tp.TeamId == p.TeamId && tp.LeftOn == null && tp.JoinedOn <= today && pl.Status == PlayerStatus.Active
-                        select tp.PlayerId).ToListAsync(ct);
-                    foreach (var playerId in roster)
-                    {
-                        db.SessionPlayers.Add(SessionPlayer.Create(ac.AcademyId, session.Id, playerId));
-                    }
-
-                    if (occurrence is not null)
-                    {
-                        var notices = await db.AbsenceNotices.Where(n => n.OccurrenceId == occurrence.Id).ToListAsync(ct);
-                        foreach (var notice in notices.Where(n => roster.Contains(n.PlayerId)))
-                        {
-                            db.Attendance.Add(Attendance.Create(
-                                ac.AcademyId, session.Id, notice.PlayerId, AttendanceStatus.Excused, AttendanceSource.GuardianNotice,
-                                ac.UserId, now, notice.Reason));
-                        }
-                    }
+                    await ActivityHelpers.AddRosterAsync(db, ac.AcademyId, p.TeamId, session.Id, null, DateOnly.FromDateTime(start.UtcDateTime), now, ct);
 
                     await audit.LogAsync(
                         ac.AcademyId, ac.UserId, ac.MembershipId, "session.created", "session", session.Id.ToString(),
-                        after: new { session.TeamId, Type = sessionType.ToString(), Source = "sync" },
+                        after: new { session.TeamId, Status = session.Status.ToString(), session.ScheduledStart, Source = "sync" },
                         ip: null, userAgent: null, cancellationToken: ct);
+                    return new SyncMutationResult(m.MutationId, "applied", session.Id, session.Version, null, null);
+                }
+
+                if (op == "start")
+                {
+                    var session = await SessionOf(m.EntityId);
+                    if (session.Status == SessionStatus.InProgress)
+                    {
+                        return new SyncMutationResult(m.MutationId, "duplicate", session.Id, session.Version, null, null);
+                    }
+
+                    session.Start(now);
+                    await audit.LogAsync(
+                        ac.AcademyId, ac.UserId, ac.MembershipId, "session.started", "session", session.Id.ToString(),
+                        after: new { session.Status, session.StartedAt, Source = "sync" }, ip: null, userAgent: null, cancellationToken: ct);
                     return new SyncMutationResult(m.MutationId, "applied", session.Id, session.Version, null, null);
                 }
 
                 if (op == "close")
                 {
-                    var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == m.EntityId, ct)
-                        ?? throw new ApiException(404, "Sesión no encontrada.");
-                    RequireTeam(session.TeamId);
+                    var session = await SessionOf(m.EntityId);
                     if (m.BaseVersion is not null && m.BaseVersion != session.Version)
                     {
                         return await ConflictAsync(ac, db, "session", m, session.Version, JsonSerializer.Serialize(new VoidPayload(null), JsonOpts), deviceId, now, ct);
                     }
 
-                    if (session.Status == SessionStatus.Closed)
+                    if (session.Status == SessionStatus.Completed)
                     {
                         return new SyncMutationResult(m.MutationId, "duplicate", session.Id, session.Version, null, null);
                     }
@@ -309,19 +306,17 @@ public static class SyncEndpoints
 
                 if (op == "reopen")
                 {
-                    var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == m.EntityId, ct)
-                        ?? throw new ApiException(404, "Sesión no encontrada.");
-                    RequireTeam(session.TeamId);
+                    var session = await SessionOf(m.EntityId);
 
                     // Misma regla que el endpoint online: solo entrenador del equipo o administrador, con auditoría.
                     var isCoachOfTeam = ac.IsCoach && await db.TeamStaff.AnyAsync(
                         s => s.TeamId == session.TeamId && s.MembershipId == ac.MembershipId && s.RemovedAt == null, ct);
                     if (!ac.IsAdmin && !isCoachOfTeam)
                     {
-                        throw new ApiException(403, "Solo el entrenador o el administrador pueden reabrir una sesión cerrada.");
+                        throw new ApiException(403, "Solo el entrenador o el administrador pueden reabrir una sesión finalizada.");
                     }
 
-                    if (session.Status == SessionStatus.Open)
+                    if (session.Status == SessionStatus.InProgress)
                     {
                         return new SyncMutationResult(m.MutationId, "duplicate", session.Id, session.Version, null, null);
                     }
@@ -333,7 +328,123 @@ public static class SyncEndpoints
                     return new SyncMutationResult(m.MutationId, "applied", session.Id, session.Version, null, null);
                 }
 
-                throw new ApiException(400, "Operación no soportada para session. Use create, close o reopen.");
+                if (op == "cancel")
+                {
+                    var session = await SessionOf(m.EntityId);
+                    session.Cancel(now);
+                    await audit.LogAsync(
+                        ac.AcademyId, ac.UserId, ac.MembershipId, "session.cancelled", "session", session.Id.ToString(),
+                        after: new { Source = "sync" }, ip: null, userAgent: null, cancellationToken: ct);
+                    return new SyncMutationResult(m.MutationId, "applied", session.Id, session.Version, null, null);
+                }
+
+                throw new ApiException(400, "Operación no soportada para session. Use create, start, close, reopen o cancel.");
+            }
+
+            case "match":
+            {
+                if (op == "create")
+                {
+                    var existing = await db.Matches.FirstOrDefaultAsync(x => x.Id == m.EntityId, ct);
+                    if (existing is not null)
+                    {
+                        return new SyncMutationResult(m.MutationId, "duplicate", existing.Id, existing.Version, null, null);
+                    }
+
+                    var p = m.Payload.Deserialize<MatchCreatePayload>(JsonOpts) ?? throw new ApiException(400, "Payload de partido inválido.");
+                    RequireTeam(p.TeamId);
+                    if (!await db.Teams.AnyAsync(t => t.Id == p.TeamId, ct))
+                    {
+                        throw new ApiException(404, "Equipo no encontrado.");
+                    }
+
+                    var (start, end) = ActivityHelpers.ResolveWindow(p.ScheduledStart, p.ScheduledEnd, p.StartNow, now);
+                    var match = Match.Create(
+                        ac.AcademyId, p.TeamId, p.Opponent, p.Location, start, end, p.StartNow, p.Notes, ac.UserId, now, m.EntityId);
+                    db.Matches.Add(match);
+                    await ActivityHelpers.AddRosterAsync(db, ac.AcademyId, p.TeamId, null, match.Id, DateOnly.FromDateTime(start.UtcDateTime), now, ct);
+
+                    await audit.LogAsync(
+                        ac.AcademyId, ac.UserId, ac.MembershipId, "match.created", "match", match.Id.ToString(),
+                        after: new { match.TeamId, match.Opponent, Status = match.Status.ToString(), Source = "sync" },
+                        ip: null, userAgent: null, cancellationToken: ct);
+                    return new SyncMutationResult(m.MutationId, "applied", match.Id, match.Version, null, null);
+                }
+
+                if (op == "start")
+                {
+                    var match = await MatchOf(m.EntityId);
+                    if (match.Status == MatchStatus.InProgress)
+                    {
+                        return new SyncMutationResult(m.MutationId, "duplicate", match.Id, match.Version, null, null);
+                    }
+
+                    match.Start(now);
+                    await audit.LogAsync(
+                        ac.AcademyId, ac.UserId, ac.MembershipId, "match.started", "match", match.Id.ToString(),
+                        after: new { match.Status, match.StartedAt, Source = "sync" }, ip: null, userAgent: null, cancellationToken: ct);
+                    return new SyncMutationResult(m.MutationId, "applied", match.Id, match.Version, null, null);
+                }
+
+                if (op == "close")
+                {
+                    var match = await MatchOf(m.EntityId);
+                    if (match.Status == MatchStatus.Played)
+                    {
+                        return new SyncMutationResult(m.MutationId, "duplicate", match.Id, match.Version, null, null);
+                    }
+
+                    match.Close(ac.UserId, now);
+                    await audit.LogAsync(
+                        ac.AcademyId, ac.UserId, ac.MembershipId, "match.closed", "match", match.Id.ToString(),
+                        after: new { Source = "sync" }, ip: null, userAgent: null, cancellationToken: ct);
+                    return new SyncMutationResult(m.MutationId, "applied", match.Id, match.Version, null, null);
+                }
+
+                if (op == "reopen")
+                {
+                    var match = await MatchOf(m.EntityId);
+                    var isCoachOfTeam = ac.IsCoach && await db.TeamStaff.AnyAsync(
+                        s => s.TeamId == match.TeamId && s.MembershipId == ac.MembershipId && s.RemovedAt == null, ct);
+                    if (!ac.IsAdmin && !isCoachOfTeam)
+                    {
+                        throw new ApiException(403, "Solo el entrenador o el administrador pueden reabrir un partido finalizado.");
+                    }
+
+                    if (match.Status == MatchStatus.InProgress)
+                    {
+                        return new SyncMutationResult(m.MutationId, "duplicate", match.Id, match.Version, null, null);
+                    }
+
+                    match.Reopen(now);
+                    return new SyncMutationResult(m.MutationId, "applied", match.Id, match.Version, null, null);
+                }
+
+                if (op == "upsert")
+                {
+                    var match = await MatchOf(m.EntityId);
+                    var p = m.Payload.Deserialize<MatchDetailsPayload>(JsonOpts) ?? throw new ApiException(400, "Payload de partido inválido.");
+                    match.UpdateDetails(
+                        string.IsNullOrWhiteSpace(p.Opponent) ? match.Opponent : p.Opponent,
+                        p.Location ?? match.Location,
+                        p.ScheduledStart ?? match.ScheduledStart,
+                        p.ScheduledEnd ?? match.ScheduledEnd,
+                        p.Notes ?? match.Notes,
+                        p.SetsJson ?? match.SetsJson,
+                        p.TeamScore ?? match.TeamScore,
+                        p.OpponentScore ?? match.OpponentScore,
+                        now);
+                    return new SyncMutationResult(m.MutationId, "applied", match.Id, match.Version, null, null);
+                }
+
+                if (op == "cancel")
+                {
+                    var match = await MatchOf(m.EntityId);
+                    match.Cancel(now);
+                    return new SyncMutationResult(m.MutationId, "applied", match.Id, match.Version, null, null);
+                }
+
+                throw new ApiException(400, "Operación no soportada para match. Use create, start, close, reopen, upsert o cancel.");
             }
 
             case "attendance":
@@ -348,19 +459,19 @@ public static class SyncEndpoints
                     ? AttendanceSource.Staff
                     : parsedSource;
 
-                var session = await SessionOf(p.SessionId);
-                if (session.Status != SessionStatus.Open)
+                var activity = await ResolveActivityAsync(p.SessionId, p.MatchId);
+                if (!activity.IsOpen)
                 {
-                    return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "session_closed: la sesión está cerrada.");
+                    return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "session_closed: la actividad no está en curso.");
                 }
 
                 var row = await db.Attendance.FirstOrDefaultAsync(a => a.Id == m.EntityId, ct);
                 if (row is null)
                 {
-                    // ¿Otro dispositivo ya creó la asistencia de esta jugadora para la sesión (con otro id)?
-                    // El índice único (session_id, player_id) no debe terminar en un error técnico: o es el mismo
-                    // valor (idempotente) o es un conflicto real que se conserva para que la persona decida.
-                    var other = await db.Attendance.FirstOrDefaultAsync(a => a.SessionId == session.Id && a.PlayerId == p.PlayerId, ct);
+                    // ¿Otro dispositivo ya creó la asistencia de esta jugadora para la misma actividad (con otro id)?
+                    var other = activity.IsMatch
+                        ? await db.Attendance.FirstOrDefaultAsync(a => a.MatchId == activity.Id && a.PlayerId == p.PlayerId, ct)
+                        : await db.Attendance.FirstOrDefaultAsync(a => a.SessionId == activity.Id && a.PlayerId == p.PlayerId, ct);
                     if (other is not null)
                     {
                         var sameValue = other.Status == status
@@ -373,20 +484,20 @@ public static class SyncEndpoints
                         // keep_client actualizará la fila existente (el conflicto apunta al id del servidor).
                         return await ConflictAsync(
                             ac, db, "attendance", m with { EntityId = other.Id }, other.Version,
-                            JsonSerializer.Serialize(new AttendancePayload(other.SessionId, other.PlayerId, other.Status.ToString(), other.Note, other.Source.ToString()), JsonOpts),
+                            JsonSerializer.Serialize(new AttendancePayload(other.SessionId, other.MatchId, other.PlayerId, other.Status.ToString(), other.Note, other.Source.ToString()), JsonOpts),
                             deviceId, now, ct);
                     }
 
-                    if (!await db.SessionPlayers.AnyAsync(sp => sp.SessionId == session.Id && sp.PlayerId == p.PlayerId, ct))
+                    if (!await IsRosteredAsync(activity, p.PlayerId))
                     {
-                        throw new ApiException(400, "La jugadora no está convocada a la sesión.");
+                        throw new ApiException(400, activity.IsMatch ? "La jugadora no está convocada al partido." : "La jugadora no está convocada a la sesión.");
                     }
 
-                    row = Attendance.Create(ac.AcademyId, session.Id, p.PlayerId, status, source, ac.UserId, now, p.Note, m.EntityId);
+                    row = Attendance.Create(ac.AcademyId, p.SessionId, p.MatchId, p.PlayerId, status, source, ac.UserId, now, p.Note, m.EntityId);
                     db.Attendance.Add(row);
                     await audit.LogAsync(
                         ac.AcademyId, ac.UserId, ac.MembershipId, "attendance.recorded", "attendance", row.Id.ToString(),
-                        after: new { row.SessionId, row.PlayerId, Status = status.ToString() },
+                        after: new { row.SessionId, row.MatchId, row.PlayerId, Status = status.ToString() },
                         ip: null, userAgent: null, cancellationToken: ct);
                     return new SyncMutationResult(m.MutationId, "applied", row.Id, row.Version, null, null);
                 }
@@ -395,14 +506,14 @@ public static class SyncEndpoints
                 {
                     return await ConflictAsync(
                         ac, db, "attendance", m, row.Version,
-                        JsonSerializer.Serialize(new AttendancePayload(row.SessionId, row.PlayerId, row.Status.ToString(), row.Note, row.Source.ToString()), JsonOpts),
+                        JsonSerializer.Serialize(new AttendancePayload(row.SessionId, row.MatchId, row.PlayerId, row.Status.ToString(), row.Note, row.Source.ToString()), JsonOpts),
                         deviceId, now, ct);
                 }
 
                 row.Update(status, p.Note, source, ac.UserId, now);
                 await audit.LogAsync(
                     ac.AcademyId, ac.UserId, ac.MembershipId, "attendance.updated", "attendance", row.Id.ToString(),
-                    after: new { row.SessionId, row.PlayerId, Status = status.ToString() },
+                    after: new { row.SessionId, row.MatchId, row.PlayerId, Status = status.ToString() },
                     ip: null, userAgent: null, cancellationToken: ct);
                 return new SyncMutationResult(m.MutationId, "applied", row.Id, row.Version, null, null);
             }
@@ -413,11 +524,17 @@ public static class SyncEndpoints
                 {
                     var action = await db.ActionEntries.FirstOrDefaultAsync(a => a.Id == m.EntityId, ct)
                         ?? throw new ApiException(404, "Acción no encontrada.");
-                    var actionSession = await SessionOf(action.SessionId);
-                    if (actionSession.Status == SessionStatus.Closed)
+                    var actionTeamId = action.SessionId is not null
+                        ? (await db.Sessions.AsNoTracking().Where(s => s.Id == action.SessionId).Select(s => s.TeamId).FirstOrDefaultAsync(ct))
+                        : await db.Matches.AsNoTracking().Where(x => x.Id == action.MatchId).Select(x => x.TeamId).FirstOrDefaultAsync(ct);
+                    RequireTeam(actionTeamId);
+                    var closed = action.SessionId is not null
+                        ? await db.Sessions.AsNoTracking().AnyAsync(s => s.Id == action.SessionId && s.Status == SessionStatus.Completed, ct)
+                        : await db.Matches.AsNoTracking().AnyAsync(x => x.Id == action.MatchId && x.Status == MatchStatus.Played, ct);
+                    if (closed)
                     {
                         var isCoachOfTeam = ac.IsCoach && await db.TeamStaff.AnyAsync(
-                            s => s.TeamId == actionSession.TeamId && s.MembershipId == ac.MembershipId && s.RemovedAt == null, ct);
+                            s => s.TeamId == actionTeamId && s.MembershipId == ac.MembershipId && s.RemovedAt == null, ct);
                         if (!ac.IsAdmin && !isCoachOfTeam)
                         {
                             throw new ApiException(403, "Sesión cerrada: solo el entrenador o el administrador pueden anular acciones.");
@@ -433,7 +550,7 @@ public static class SyncEndpoints
                     action.Void(ac.UserId, reason, now);
                     await audit.LogAsync(
                         ac.AcademyId, ac.UserId, ac.MembershipId, "action.voided", "action_entry", action.Id.ToString(),
-                        after: new { action.SessionId, action.PlayerId, Source = "sync" },
+                        after: new { action.SessionId, action.MatchId, action.PlayerId, Source = "sync" },
                         ip: null, userAgent: null, cancellationToken: ct);
                     return new SyncMutationResult(m.MutationId, "applied", action.Id, null, null, null);
                 }
@@ -456,28 +573,51 @@ public static class SyncEndpoints
                     throw new ApiException(400, "Fundamento inválido.");
                 }
 
-                var session = await SessionOf(p.SessionId);
-                if (session.Status != SessionStatus.Open)
+                var activity = await ResolveActivityAsync(p.SessionId, p.MatchId);
+                if (!activity.IsOpen)
                 {
-                    return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "session_closed: la sesión está cerrada; reábrela para anular o registrar acciones.");
+                    return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "session_closed: la actividad no está en curso; reábrela para anular o registrar acciones.");
                 }
 
-                // Bloquea la fila de la sesión: serializa anotaciones concurrentes de varias personas y
-                // garantiza que el tope de intentos de un reto medible no se exceda entre dos dispositivos.
-                await db.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT 1 FROM public.sessions WHERE id = {session.Id} FOR UPDATE", ct);
-
-                if (!await db.SessionPlayers.AnyAsync(sp => sp.SessionId == session.Id && sp.PlayerId == p.PlayerId, ct))
+                if (!activity.IsMatch)
                 {
-                    throw new ApiException(400, "La jugadora no está convocada a la sesión.");
+                    // Bloquea la fila de la sesión: serializa anotaciones concurrentes de varias personas y
+                    // garantiza que el tope de intentos de un reto no se exceda entre dos dispositivos.
+                    await db.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT 1 FROM public.sessions WHERE id = {activity.Id} FOR UPDATE", ct);
                 }
 
-                if (session.SessionType == SessionType.MeasurableChallenge && session.ChallengeDefinitionId is not null)
+                if (!await IsRosteredAsync(activity, p.PlayerId))
                 {
-                    var definition = await db.ChallengeDefinitions.AsNoTracking().FirstOrDefaultAsync(d => d.Id == session.ChallengeDefinitionId, ct);
+                    throw new ApiException(400, activity.IsMatch ? "La jugadora no está convocada al partido." : "La jugadora no está convocada a la sesión.");
+                }
+
+                if (p.SessionPlanItemId is not null)
+                {
+                    if (activity.IsMatch)
+                    {
+                        throw new ApiException(400, "Los retos solo aplican a las prácticas.");
+                    }
+
+                    var challengeItem = await db.SessionPlanItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == p.SessionPlanItemId.Value && i.SessionId == activity.Id, ct)
+                        ?? throw new ApiException(400, "El bloque de reto no pertenece a esta práctica.");
+                    if (challengeItem.Kind != PlanItemKind.Challenge || challengeItem.ChallengeDefinitionId is null)
+                    {
+                        throw new ApiException(400, "El bloque indicado no es un reto medible.");
+                    }
+
+                    var restricted = await db.SessionPlanItemPlayers.AsNoTracking()
+                        .Where(x => x.SessionPlanItemId == challengeItem.Id)
+                        .Select(x => x.PlayerId).ToListAsync(ct);
+                    if (restricted.Count > 0 && !restricted.Contains(p.PlayerId))
+                    {
+                        return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "challenge_not_assigned: el reto está limitado a otras jugadoras.");
+                    }
+
+                    var definition = await db.ChallengeDefinitions.AsNoTracking().FirstOrDefaultAsync(d => d.Id == challengeItem.ChallengeDefinitionId.Value, ct);
                     if (definition is not null)
                     {
-                        var count = await db.ActionEntries.CountAsync(a => a.SessionId == session.Id && a.PlayerId == p.PlayerId && a.VoidedAt == null, ct);
+                        var count = await db.ActionEntries.CountAsync(a => a.SessionId == activity.Id && a.SessionPlanItemId == challengeItem.Id && a.PlayerId == p.PlayerId && a.VoidedAt == null, ct);
                         if (count >= definition.Attempts)
                         {
                             return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, $"challenge_complete: la jugadora ya completó los {definition.Attempts} intentos del reto.");
@@ -486,7 +626,8 @@ public static class SyncEndpoints
                 }
 
                 var entry = ActionEntry.Create(
-                    m.EntityId, ac.AcademyId, session.Id, p.PlayerId, fundamental, p.Rating, p.Zone,
+                    m.EntityId, ac.AcademyId, activity.IsMatch ? null : activity.Id, activity.IsMatch ? activity.Id : null,
+                    p.SessionPlanItemId, p.PlayerId, fundamental, p.Rating, p.Zone,
                     p.ClientCreatedAt ?? m.ClientRecordedAt ?? now, ac.UserId, now, m.MutationId);
                 db.ActionEntries.Add(entry);
                 return new SyncMutationResult(m.MutationId, "applied", entry.Id, null, null, null);
@@ -495,63 +636,69 @@ public static class SyncEndpoints
             case "effort":
             {
                 var p = m.Payload.Deserialize<EffortPayload>(JsonOpts) ?? throw new ApiException(400, "Payload de esfuerzo inválido.");
-                var session = await SessionOf(p.SessionId);
-                if (session.Status != SessionStatus.Open)
+                var activity = await ResolveActivityAsync(p.SessionId, p.MatchId);
+                if (!activity.IsOpen)
                 {
-                    return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "session_closed: la sesión está cerrada.");
+                    return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "session_closed: la actividad no está en curso.");
                 }
 
-                var row = await db.EffortEntries.FirstOrDefaultAsync(e => e.SessionId == p.SessionId && e.PlayerId == p.PlayerId, ct);
+                var row = activity.IsMatch
+                    ? await db.EffortEntries.FirstOrDefaultAsync(e => e.MatchId == activity.Id && e.PlayerId == p.PlayerId, ct)
+                    : await db.EffortEntries.FirstOrDefaultAsync(e => e.SessionId == activity.Id && e.PlayerId == p.PlayerId, ct);
                 if (row is null)
                 {
-                    row = EffortEntry.Create(ac.AcademyId, session.Id, p.PlayerId, p.Effort, ac.UserId, now);
+                    row = EffortEntry.Create(ac.AcademyId, p.SessionId, p.MatchId, p.PlayerId, p.Effort, ac.UserId, now, m.EntityId == Guid.Empty ? null : m.EntityId);
                     db.EffortEntries.Add(row);
-                    return new SyncMutationResult(m.MutationId, "applied", m.EntityId, row.Version, null, null);
+                    return new SyncMutationResult(m.MutationId, "applied", row.Id, row.Version, null, null);
                 }
 
                 if (m.BaseVersion is not null && m.BaseVersion != row.Version)
                 {
                     return await ConflictAsync(
                         ac, db, "effort", m, row.Version,
-                        JsonSerializer.Serialize(new EffortPayload(row.SessionId, row.PlayerId, row.Effort), JsonOpts),
+                        JsonSerializer.Serialize(new EffortPayload(row.SessionId, row.MatchId, row.PlayerId, row.Effort), JsonOpts),
                         deviceId, now, ct);
                 }
 
                 row.Update(p.Effort, ac.UserId, now);
-                return new SyncMutationResult(m.MutationId, "applied", m.EntityId, row.Version, null, null);
+                return new SyncMutationResult(m.MutationId, "applied", row.Id, row.Version, null, null);
             }
 
             case "session_player":
             {
                 var p = m.Payload.Deserialize<SessionPlayerPayload>(JsonOpts) ?? throw new ApiException(400, "Payload de convocatoria inválido.");
-                var session = await SessionOf(p.SessionId);
-                if (session.Status != SessionStatus.Open)
+                var activity = await ResolveActivityAsync(p.SessionId, p.MatchId);
+                if (!activity.IsOpen)
                 {
-                    return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "session_closed: la sesión está cerrada.");
+                    return new SyncMutationResult(m.MutationId, "rejected", m.EntityId, null, null, "session_closed: la actividad no está en curso.");
                 }
 
-                var row = await db.SessionPlayers.FirstOrDefaultAsync(sp => sp.SessionId == p.SessionId && sp.PlayerId == p.PlayerId, ct);
+                var row = activity.IsMatch
+                    ? await db.SessionPlayers.FirstOrDefaultAsync(sp => sp.MatchId == activity.Id && sp.PlayerId == p.PlayerId, ct)
+                    : await db.SessionPlayers.FirstOrDefaultAsync(sp => sp.SessionId == activity.Id && sp.PlayerId == p.PlayerId, ct);
                 if (row is null)
                 {
-                    row = SessionPlayer.Create(ac.AcademyId, session.Id, p.PlayerId, p.CalledUp);
+                    row = activity.IsMatch
+                        ? SessionPlayer.CreateForMatch(ac.AcademyId, activity.Id, p.PlayerId, p.CalledUp, m.EntityId == Guid.Empty ? null : m.EntityId)
+                        : SessionPlayer.CreateForSession(ac.AcademyId, activity.Id, p.PlayerId, p.CalledUp, m.EntityId == Guid.Empty ? null : m.EntityId);
                     db.SessionPlayers.Add(row);
-                    return new SyncMutationResult(m.MutationId, "applied", m.EntityId, row.Version, null, null);
+                    return new SyncMutationResult(m.MutationId, "applied", row.Id, row.Version, null, null);
                 }
 
                 if (m.BaseVersion is not null && m.BaseVersion != row.Version)
                 {
                     return await ConflictAsync(
                         ac, db, "session_player", m, row.Version,
-                        JsonSerializer.Serialize(new SessionPlayerPayload(row.SessionId, row.PlayerId, row.CalledUp), JsonOpts),
+                        JsonSerializer.Serialize(new SessionPlayerPayload(row.SessionId, row.MatchId, row.PlayerId, row.CalledUp), JsonOpts),
                         deviceId, now, ct);
                 }
 
                 row.SetCalledUp(p.CalledUp);
-                return new SyncMutationResult(m.MutationId, "applied", m.EntityId, row.Version, null, null);
+                return new SyncMutationResult(m.MutationId, "applied", row.Id, row.Version, null, null);
             }
 
             default:
-                throw new ApiException(400, $"Entidad de sincronización no soportada: '{entity}'. Use attendance, action_entry, session, session_player o effort.");
+                throw new ApiException(400, $"Entidad de sincronización no soportada: '{entity}'. Use attendance, action_entry, session, match, session_player o effort.");
         }
     }
 
@@ -620,37 +767,31 @@ public static class SyncEndpoints
         var sessions = await db.Sessions.AsNoTracking().Where(s => teamIds.Contains(s.TeamId) && s.ServerSeq > cur).OrderBy(s => s.ServerSeq).Take(take).ToListAsync(ct);
         changes.AddRange(sessions.Select(s => Change("session", s.Id, s.ServerSeq, SessionDto(s))));
 
-        var sessionPlayers = await (
-            from sp in db.SessionPlayers.AsNoTracking()
-            join s in db.Sessions.AsNoTracking() on sp.SessionId equals s.Id
-            where teamIds.Contains(s.TeamId) && sp.ServerSeq > cur
-            orderby sp.ServerSeq
-            select sp).Take(take).ToListAsync(ct);
-        changes.AddRange(sessionPlayers.Select(sp => Change("session_player", sp.SessionId, sp.ServerSeq, new SessionPlayerSyncDto(sp.SessionId, sp.PlayerId, sp.CalledUp, sp.Version))));
+        var matches = await db.Matches.AsNoTracking().Where(x => teamIds.Contains(x.TeamId) && x.ServerSeq > cur).OrderBy(x => x.ServerSeq).Take(take).ToListAsync(ct);
+        changes.AddRange(matches.Select(x => Change("match", x.Id, x.ServerSeq, MatchDto(x))));
 
-        var attendance = await (
-            from a in db.Attendance.AsNoTracking()
-            join s in db.Sessions.AsNoTracking() on a.SessionId equals s.Id
-            where teamIds.Contains(s.TeamId) && a.ServerSeq > cur
-            orderby a.ServerSeq
-            select a).Take(take).ToListAsync(ct);
-        changes.AddRange(attendance.Select(a => Change("attendance", a.Id, a.ServerSeq, new AttendanceSyncDto(a.Id, a.SessionId, a.PlayerId, a.Status.ToString(), a.Note, a.Source.ToString(), a.Version))));
+        var teamSessionIds = db.Sessions.AsNoTracking().Where(s => teamIds.Contains(s.TeamId)).Select(s => s.Id);
+        var teamMatchIds = db.Matches.AsNoTracking().Where(x => teamIds.Contains(x.TeamId)).Select(x => x.Id);
 
-        var actions = await (
-            from a in db.ActionEntries.AsNoTracking()
-            join s in db.Sessions.AsNoTracking() on a.SessionId equals s.Id
-            where teamIds.Contains(s.TeamId) && a.ServerSeq > cur
-            orderby a.ServerSeq
-            select a).Take(take).ToListAsync(ct);
-        changes.AddRange(actions.Select(a => Change("action_entry", a.Id, a.ServerSeq, new ActionSyncDto(a.Id, a.SessionId, a.PlayerId, a.Fundamental.ToString(), a.Rating, a.Zone, a.ClientCreatedAt, a.VoidedAt))));
+        var sessionPlayers = await db.SessionPlayers.AsNoTracking()
+            .Where(sp => sp.ServerSeq > cur && ((sp.SessionId != null && teamSessionIds.Contains(sp.SessionId.Value)) || (sp.MatchId != null && teamMatchIds.Contains(sp.MatchId.Value))))
+            .OrderBy(sp => sp.ServerSeq).Take(take).ToListAsync(ct);
+        changes.AddRange(sessionPlayers.Select(sp => Change("session_player", sp.Id, sp.ServerSeq, new SessionPlayerSyncDto(sp.Id, sp.SessionId, sp.MatchId, sp.PlayerId, sp.CalledUp, sp.Version))));
 
-        var efforts = await (
-            from e in db.EffortEntries.AsNoTracking()
-            join s in db.Sessions.AsNoTracking() on e.SessionId equals s.Id
-            where teamIds.Contains(s.TeamId) && e.ServerSeq > cur
-            orderby e.ServerSeq
-            select e).Take(take).ToListAsync(ct);
-        changes.AddRange(efforts.Select(e => Change("effort", e.SessionId, e.ServerSeq, new EffortSyncDto(e.SessionId, e.PlayerId, e.Effort, e.Version))));
+        var attendance = await db.Attendance.AsNoTracking()
+            .Where(a => a.ServerSeq > cur && ((a.SessionId != null && teamSessionIds.Contains(a.SessionId.Value)) || (a.MatchId != null && teamMatchIds.Contains(a.MatchId.Value))))
+            .OrderBy(a => a.ServerSeq).Take(take).ToListAsync(ct);
+        changes.AddRange(attendance.Select(a => Change("attendance", a.Id, a.ServerSeq, new AttendanceSyncDto(a.Id, a.SessionId, a.MatchId, a.PlayerId, a.Status.ToString(), a.Note, a.Source.ToString(), a.Version))));
+
+        var actions = await db.ActionEntries.AsNoTracking()
+            .Where(a => a.ServerSeq > cur && ((a.SessionId != null && teamSessionIds.Contains(a.SessionId.Value)) || (a.MatchId != null && teamMatchIds.Contains(a.MatchId.Value))))
+            .OrderBy(a => a.ServerSeq).Take(take).ToListAsync(ct);
+        changes.AddRange(actions.Select(a => Change("action_entry", a.Id, a.ServerSeq, new ActionSyncDto(a.Id, a.SessionId, a.MatchId, a.SessionPlanItemId, a.PlayerId, a.Fundamental.ToString(), a.Rating, a.Zone, a.ClientCreatedAt, a.VoidedAt))));
+
+        var efforts = await db.EffortEntries.AsNoTracking()
+            .Where(e => e.ServerSeq > cur && ((e.SessionId != null && teamSessionIds.Contains(e.SessionId.Value)) || (e.MatchId != null && teamMatchIds.Contains(e.MatchId.Value))))
+            .OrderBy(e => e.ServerSeq).Take(take).ToListAsync(ct);
+        changes.AddRange(efforts.Select(e => Change("effort", e.Id, e.ServerSeq, new EffortSyncDto(e.Id, e.SessionId, e.MatchId, e.PlayerId, e.Effort, e.Version))));
 
         var comments = await db.CoachComments.AsNoTracking().Where(c => rosterPlayerIds.Contains(c.PlayerId) && c.ServerSeq > cur).OrderBy(c => c.ServerSeq).Take(take).ToListAsync(ct);
         changes.AddRange(comments.Select(c => Change("coach_comment", c.Id, c.ServerSeq, new CommentSyncDto(c.Id, c.PlayerId, c.SessionId, c.Body, c.CreatedAt, c.DeletedAt, c.Version))));
@@ -687,13 +828,23 @@ public static class SyncEndpoints
         var challenges = await db.ChallengeDefinitions.AsNoTracking().Where(c => c.IsActive).Select(c => new ChallengeSyncDto(c.Id, c.Name, c.Description, c.Fundamental != null ? c.Fundamental.ToString() : null, c.Attempts, c.Protocol, c.Unit, c.IsActive)).ToListAsync(ct);
         var physicalDefs = await db.PhysicalTestDefinitions.AsNoTracking().Where(d => d.IsActive).Select(d => new PhysicalTestSyncDto(d.Id, d.Name, d.Protocol, d.Unit, d.FrequencyMonths, d.IsActive)).ToListAsync(ct);
 
-        // Sesiones abiertas (para retomar una sesión en curso en un dispositivo nuevo) con sus datos de cancha.
-        var openSessions = await db.Sessions.AsNoTracking().Where(s => teamIds.Contains(s.TeamId) && s.Status == SessionStatus.Open).ToListAsync(ct);
-        var openIds = openSessions.Select(s => s.Id).ToList();
-        var sessionPlayers = await db.SessionPlayers.AsNoTracking().Where(sp => openIds.Contains(sp.SessionId)).Select(sp => new SessionPlayerSyncDto(sp.SessionId, sp.PlayerId, sp.CalledUp, sp.Version)).ToListAsync(ct);
-        var attendance = await db.Attendance.AsNoTracking().Where(a => openIds.Contains(a.SessionId)).Select(a => new AttendanceSyncDto(a.Id, a.SessionId, a.PlayerId, a.Status.ToString(), a.Note, a.Source.ToString(), a.Version)).ToListAsync(ct);
-        var actions = await db.ActionEntries.AsNoTracking().Where(a => openIds.Contains(a.SessionId)).Select(a => new ActionSyncDto(a.Id, a.SessionId, a.PlayerId, a.Fundamental.ToString(), a.Rating, a.Zone, a.ClientCreatedAt, a.VoidedAt)).ToListAsync(ct);
-        var efforts = await db.EffortEntries.AsNoTracking().Where(e => openIds.Contains(e.SessionId)).Select(e => new EffortSyncDto(e.SessionId, e.PlayerId, e.Effort, e.Version)).ToListAsync(ct);
+        // Prácticas y partidos en curso (para retomar en un dispositivo nuevo) con sus datos de cancha.
+        var openSessions = await db.Sessions.AsNoTracking().Where(s => teamIds.Contains(s.TeamId) && s.Status == SessionStatus.InProgress).ToListAsync(ct);
+        var openMatches = await db.Matches.AsNoTracking().Where(x => teamIds.Contains(x.TeamId) && x.Status == MatchStatus.InProgress).ToListAsync(ct);
+        var openSessionIds = openSessions.Select(s => s.Id).ToList();
+        var openMatchIds = openMatches.Select(x => x.Id).ToList();
+        var sessionPlayers = await db.SessionPlayers.AsNoTracking()
+            .Where(sp => (sp.SessionId != null && openSessionIds.Contains(sp.SessionId.Value)) || (sp.MatchId != null && openMatchIds.Contains(sp.MatchId.Value)))
+            .Select(sp => new SessionPlayerSyncDto(sp.Id, sp.SessionId, sp.MatchId, sp.PlayerId, sp.CalledUp, sp.Version)).ToListAsync(ct);
+        var attendance = await db.Attendance.AsNoTracking()
+            .Where(a => (a.SessionId != null && openSessionIds.Contains(a.SessionId.Value)) || (a.MatchId != null && openMatchIds.Contains(a.MatchId.Value)))
+            .Select(a => new AttendanceSyncDto(a.Id, a.SessionId, a.MatchId, a.PlayerId, a.Status.ToString(), a.Note, a.Source.ToString(), a.Version)).ToListAsync(ct);
+        var actions = await db.ActionEntries.AsNoTracking()
+            .Where(a => (a.SessionId != null && openSessionIds.Contains(a.SessionId.Value)) || (a.MatchId != null && openMatchIds.Contains(a.MatchId.Value)))
+            .Select(a => new ActionSyncDto(a.Id, a.SessionId, a.MatchId, a.SessionPlanItemId, a.PlayerId, a.Fundamental.ToString(), a.Rating, a.Zone, a.ClientCreatedAt, a.VoidedAt)).ToListAsync(ct);
+        var efforts = await db.EffortEntries.AsNoTracking()
+            .Where(e => (e.SessionId != null && openSessionIds.Contains(e.SessionId.Value)) || (e.MatchId != null && openMatchIds.Contains(e.MatchId.Value)))
+            .Select(e => new EffortSyncDto(e.Id, e.SessionId, e.MatchId, e.PlayerId, e.Effort, e.Version)).ToListAsync(ct);
 
         var maxSeq = await db.Database.SqlQueryRaw<long>(
             """
@@ -706,6 +857,7 @@ public static class SyncEndpoints
               (SELECT COALESCE(MAX(server_seq), 0) FROM event_occurrences),
               (SELECT COALESCE(MAX(server_seq), 0) FROM absence_notices),
               (SELECT COALESCE(MAX(server_seq), 0) FROM sessions),
+              (SELECT COALESCE(MAX(server_seq), 0) FROM matches),
               (SELECT COALESCE(MAX(server_seq), 0) FROM session_players),
               (SELECT COALESCE(MAX(server_seq), 0) FROM attendance),
               (SELECT COALESCE(MAX(server_seq), 0) FROM challenge_definitions),
@@ -727,6 +879,7 @@ public static class SyncEndpoints
             Events = events.Select(e => new EventSyncDto(e.Id, e.TeamId, e.Type.ToString(), e.Title, e.Location, e.StartsAt, e.EndsAt, e.RecurrenceType.ToString(), e.RecurrenceDays, e.RecurrenceUntil, e.Status.ToString(), e.Version, e.PlanId)),
             Occurrences = occurrences.Select(o => new OccurrenceSyncDto(o.Id, o.EventId, o.TeamId, o.OriginallyStartsAt, o.StartsAt, o.EndsAt, o.Location, o.Status.ToString(), o.ChangeReason, o.Version)),
             Sessions = openSessions.Select(SessionDto),
+            Matches = openMatches.Select(MatchDto),
             SessionPlayers = sessionPlayers,
             Attendance = attendance,
             Actions = actions,
@@ -818,7 +971,7 @@ public static class SyncEndpoints
                     }
 
                     row.Update(status, p.Note, AttendanceSource.Staff, ac.UserId, now);
-                    resolvedPayload = JsonSerializer.Serialize(new AttendancePayload(row.SessionId, row.PlayerId, row.Status.ToString(), row.Note, row.Source.ToString()), JsonOpts);
+                    resolvedPayload = JsonSerializer.Serialize(new AttendancePayload(row.SessionId, row.MatchId, row.PlayerId, row.Status.ToString(), row.Note, row.Source.ToString()), JsonOpts);
                     break;
                 }
 
@@ -826,10 +979,16 @@ public static class SyncEndpoints
                 {
                     var p = JsonSerializer.Deserialize<EffortPayload>(conflict.ClientPayloadJson, JsonOpts)
                         ?? throw new ApiException(400, "Payload del cliente inválido.");
-                    var row = await db.EffortEntries.FirstOrDefaultAsync(e => e.SessionId == p.SessionId && e.PlayerId == p.PlayerId, ct)
-                        ?? throw new ApiException(404, "El registro de esfuerzo ya no existe.");
+                    var row = p.MatchId is not null
+                        ? await db.EffortEntries.FirstOrDefaultAsync(e => e.MatchId == p.MatchId && e.PlayerId == p.PlayerId, ct)
+                        : await db.EffortEntries.FirstOrDefaultAsync(e => e.SessionId == p.SessionId && e.PlayerId == p.PlayerId, ct);
+                    if (row is null)
+                    {
+                        throw new ApiException(404, "El registro de esfuerzo ya no existe.");
+                    }
+
                     row.Update(p.Effort, ac.UserId, now);
-                    resolvedPayload = JsonSerializer.Serialize(new EffortPayload(row.SessionId, row.PlayerId, row.Effort), JsonOpts);
+                    resolvedPayload = JsonSerializer.Serialize(new EffortPayload(row.SessionId, row.MatchId, row.PlayerId, row.Effort), JsonOpts);
                     break;
                 }
 
@@ -837,10 +996,16 @@ public static class SyncEndpoints
                 {
                     var p = JsonSerializer.Deserialize<SessionPlayerPayload>(conflict.ClientPayloadJson, JsonOpts)
                         ?? throw new ApiException(400, "Payload del cliente inválido.");
-                    var row = await db.SessionPlayers.FirstOrDefaultAsync(sp => sp.SessionId == p.SessionId && sp.PlayerId == p.PlayerId, ct)
-                        ?? throw new ApiException(404, "El registro de convocatoria ya no existe.");
+                    var row = p.MatchId is not null
+                        ? await db.SessionPlayers.FirstOrDefaultAsync(sp => sp.MatchId == p.MatchId && sp.PlayerId == p.PlayerId, ct)
+                        : await db.SessionPlayers.FirstOrDefaultAsync(sp => sp.SessionId == p.SessionId && sp.PlayerId == p.PlayerId, ct);
+                    if (row is null)
+                    {
+                        throw new ApiException(404, "El registro de convocatoria ya no existe.");
+                    }
+
                     row.SetCalledUp(p.CalledUp);
-                    resolvedPayload = JsonSerializer.Serialize(new SessionPlayerPayload(row.SessionId, row.PlayerId, row.CalledUp), JsonOpts);
+                    resolvedPayload = JsonSerializer.Serialize(new SessionPlayerPayload(row.SessionId, row.MatchId, row.PlayerId, row.CalledUp), JsonOpts);
                     break;
                 }
 
@@ -848,7 +1013,7 @@ public static class SyncEndpoints
                 {
                     var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == conflict.EntityId, ct)
                         ?? throw new ApiException(404, "La sesión ya no existe.");
-                    if (session.Status == SessionStatus.Open)
+                    if (session.Status == SessionStatus.InProgress)
                     {
                         session.Close(ac.UserId, now);
                     }
@@ -873,8 +1038,12 @@ public static class SyncEndpoints
     }
 
     private static SessionSyncDto SessionDto(Session s) => new(
-        s.Id, s.TeamId, s.OccurrenceId, s.SessionType.ToString(), s.Status.ToString(), s.StartedAt, s.EndedAt,
-        s.ChallengeDefinitionId, s.Opponent, s.SetsJson, s.TeamScore, s.OpponentScore, s.Notes, s.Version);
+        s.Id, s.TeamId, s.Status.ToString(), s.ScheduledStart, s.ScheduledEnd, s.StartedAt, s.EndedAt,
+        s.PlanTemplateId, s.Notes, s.Version);
+
+    private static MatchSyncDto MatchDto(Match x) => new(
+        x.Id, x.TeamId, x.Opponent, x.Location, x.Status.ToString(), x.ScheduledStart, x.ScheduledEnd,
+        x.StartedAt, x.EndedAt, x.TeamScore, x.OpponentScore, x.SetsJson, x.Notes, x.Version);
 
     private static SyncChange Change(string entity, Guid id, long serverSeq, object data) =>
         new(id, entity, serverSeq, JsonSerializer.SerializeToElement(data, JsonOpts));

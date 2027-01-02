@@ -50,25 +50,40 @@ public static class ExportEndpoints
             where tp.PlayerId == playerId && tp.LeftOn == null
             select t.Name).FirstOrDefaultAsync(ct);
 
-        var actionRows = await (
+        var sessionActs = await (
             from a in db.ActionEntries.AsNoTracking()
             join s in db.Sessions.AsNoTracking() on a.SessionId equals s.Id
-            where a.PlayerId == playerId && a.VoidedAt == null && s.StartedAt >= fromDate
-            select new { a.Fundamental, a.Rating, s.SessionType }).ToListAsync(ct);
-        var practice = actionRows.Where(r => r.SessionType != SessionType.Match).Select(r => (r.Fundamental, r.Rating)).ToList();
-        var match = actionRows.Where(r => r.SessionType == SessionType.Match).Select(r => (r.Fundamental, r.Rating)).ToList();
+            where a.PlayerId == playerId && a.VoidedAt == null && (s.StartedAt ?? s.ScheduledStart) >= fromDate
+            select new { a.Fundamental, a.Rating }).ToListAsync(ct);
+        var matchActs = await (
+            from a in db.ActionEntries.AsNoTracking()
+            join m in db.Matches.AsNoTracking() on a.MatchId equals m.Id
+            where a.PlayerId == playerId && a.VoidedAt == null && (m.StartedAt ?? m.ScheduledStart) >= fromDate
+            select new { a.Fundamental, a.Rating }).ToListAsync(ct);
+        var practice = sessionActs.Select(r => (r.Fundamental, r.Rating)).ToList();
+        var match = matchActs.Select(r => (r.Fundamental, r.Rating)).ToList();
         var totalInd = StatsCalculator.Compute(ActionAggregate.FromActions(practice.Concat(match)));
         var practiceInd = StatsCalculator.Compute(ActionAggregate.FromActions(practice));
         var matchInd = StatsCalculator.Compute(ActionAggregate.FromActions(match));
 
-        var calledIds = await (
+        var calledSessionIds = await (
             from sp in db.SessionPlayers.AsNoTracking()
             join s in db.Sessions.AsNoTracking() on sp.SessionId equals s.Id
-            where sp.PlayerId == playerId && sp.CalledUp && s.StartedAt >= fromDate
+            where sp.PlayerId == playerId && sp.CalledUp && (s.StartedAt ?? s.ScheduledStart) >= fromDate
             select s.Id).ToListAsync(ct);
-        var statuses = await db.Attendance.AsNoTracking()
-            .Where(a => a.PlayerId == playerId && calledIds.Contains(a.SessionId))
+        var calledMatchIds = await (
+            from sp in db.SessionPlayers.AsNoTracking()
+            join m in db.Matches.AsNoTracking() on sp.MatchId equals m.Id
+            where sp.PlayerId == playerId && sp.CalledUp && (m.StartedAt ?? m.ScheduledStart) >= fromDate
+            select m.Id).ToListAsync(ct);
+        var calledIds = calledSessionIds.Concat(calledMatchIds).ToList();
+        var sessionStatuses = await db.Attendance.AsNoTracking()
+            .Where(a => a.PlayerId == playerId && a.SessionId != null && calledSessionIds.Contains(a.SessionId.Value))
             .Select(a => a.Status).ToListAsync(ct);
+        var matchStatuses = await db.Attendance.AsNoTracking()
+            .Where(a => a.PlayerId == playerId && a.MatchId != null && calledMatchIds.Contains(a.MatchId.Value))
+            .Select(a => a.Status).ToListAsync(ct);
+        var statuses = sessionStatuses.Concat(matchStatuses).ToList();
         var present = statuses.Count(s => s == AttendanceStatus.Present);
         var late = statuses.Count(s => s == AttendanceStatus.Late);
         var absent = statuses.Count(s => s == AttendanceStatus.Absent);
@@ -213,7 +228,7 @@ public static class ExportEndpoints
         return Results.File(xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"cuota-{Slug(fee.Name)}.xlsx");
     }
 
-    private sealed record StatRow(Fundamental Fundamental, int Rating, DateTimeOffset StartedAt, Guid SessionId, SessionType SessionType);
+    private sealed record StatRow(Fundamental Fundamental, int Rating, DateTimeOffset StartedAt, Guid SessionId, bool IsMatch);
 
     private static async Task<IResult> ExportPlayerStats(
         Guid playerId, string? format,
@@ -227,14 +242,21 @@ public static class ExportEndpoints
             throw new ApiException(403, "Solo el personal autorizado de la jugadora puede exportar sus estadísticas.");
         }
 
-        var raw = await (
+        var rawSessions = await (
             from a in db.ActionEntries.AsNoTracking()
             join s in db.Sessions.AsNoTracking() on a.SessionId equals s.Id
             where a.PlayerId == playerId && a.VoidedAt == null
-            select new { a.Fundamental, a.Rating, s.StartedAt, s.Id, s.SessionType }).ToListAsync(ct);
-        var rows = raw.Select(x => new StatRow(x.Fundamental, x.Rating, x.StartedAt, x.Id, x.SessionType)).ToList();
-        var practice = rows.Where(r => r.SessionType != SessionType.Match).ToList();
-        var match = rows.Where(r => r.SessionType == SessionType.Match).ToList();
+            select new { a.Fundamental, a.Rating, At = s.StartedAt ?? s.ScheduledStart, Id = s.Id }).ToListAsync(ct);
+        var rawMatches = await (
+            from a in db.ActionEntries.AsNoTracking()
+            join m in db.Matches.AsNoTracking() on a.MatchId equals m.Id
+            where a.PlayerId == playerId && a.VoidedAt == null
+            select new { a.Fundamental, a.Rating, At = m.StartedAt ?? m.ScheduledStart, Id = m.Id }).ToListAsync(ct);
+        var rows = rawSessions.Select(x => new StatRow(x.Fundamental, x.Rating, x.At, x.Id, false))
+            .Concat(rawMatches.Select(x => new StatRow(x.Fundamental, x.Rating, x.At, x.Id, true)))
+            .ToList();
+        var practice = rows.Where(r => !r.IsMatch).ToList();
+        var match = rows.Where(r => r.IsMatch).ToList();
 
         StatIndicators Indicators(IEnumerable<StatRow> source) =>
             StatsCalculator.Compute(ActionAggregate.FromActions(source.Select(r => (r.Fundamental, r.Rating))));

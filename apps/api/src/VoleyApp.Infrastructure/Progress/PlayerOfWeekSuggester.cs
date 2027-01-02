@@ -34,7 +34,7 @@ public sealed class PlayerOfWeekSuggester(VoleyDbContext db, PlayerMetrics metri
             select new { p.Id, p.FullName, p.JerseyNumber }).ToListAsync(ct);
 
         var sessionIds = await db.Sessions.AsNoTracking()
-            .Where(s => s.TeamId == teamId && s.StartedAt >= from && s.StartedAt < to)
+            .Where(s => s.TeamId == teamId && s.StartedAt != null && s.StartedAt >= from && s.StartedAt < to)
             .Select(s => s.Id).ToListAsync(ct);
 
         var attitudes = sessionIds.Count == 0

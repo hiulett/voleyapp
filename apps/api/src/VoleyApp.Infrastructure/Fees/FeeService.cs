@@ -149,8 +149,8 @@ public sealed class FeeService(
         }
 
         var now = clock.UtcNow;
-        var date = DateOnly.FromDateTime(session.StartedAt.UtcDateTime);
-        var key = session.OccurrenceId != null ? $"occ:{session.OccurrenceId}" : $"sess:{session.Id}";
+        var date = DateOnly.FromDateTime((session.StartedAt ?? session.ScheduledStart).UtcDateTime);
+        var key = $"sess:{session.Id}";
         var created = 0;
 
         foreach (var fee in fees)

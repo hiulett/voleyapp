@@ -267,7 +267,7 @@ class _HomeData {
   final List<TeamRow> teams;
   final Map<String, int> counts;
   final List<SessionRow> openSessions;
-  final List<SessionRow> todaySessions;
+  final List<ActivityRow> todaySessions;
   final List<OccurrenceRow> occurrences;
   final List<Map<String, dynamic>> failed;
   final List<Map<String, dynamic>> conflicts;
@@ -308,7 +308,7 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
         startLocal.toUtc().toIso8601String(),
         endLocal.toUtc().toIso8601String(),
       ),
-      occurrences: await db.upcomingOccurrences(limit: 8),
+      occurrences: const [],
       failed: await db.failedOutbox(),
       conflicts: await db.conflicts(),
     );
@@ -386,9 +386,8 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
     if (mounted) _reload();
   }
 
-  IconData _sessionIcon(SessionRow s) => switch (s.sessionType) {
-    'Match' => Icons.emoji_events_outlined,
-    'MeasurableChallenge' => Icons.timer_outlined,
+  IconData _sessionIcon(SessionRow s) => switch (s.status) {
+    'InProgress' => Icons.play_circle_fill_outlined,
     _ => Icons.sports_volleyball_outlined,
   };
 
@@ -578,11 +577,11 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                               : AppColors.inkSoft,
                         ),
                         title: Text(
-                          '${session.teamName} · ${session.typeLabel}',
+                          '${session.teamName} · ${session.kindLabel}',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         subtitle: Text(
-                          '${formatTime(session.startedAt)} · ${session.isOpen ? 'En curso' : 'Cerrada'}'
+                          '${formatTime(session.startedAt ?? '')} · ${session.isOpen ? 'En curso' : 'Cerrada'}'
                           '${(session.opponent ?? '').isEmpty ? '' : ' · vs ${session.opponent}'}',
                         ),
                         trailing: Row(
@@ -754,9 +753,11 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                             color: AppColors.primary,
                           ),
                           title: Text(
-                            '${session.teamName} · ${session.typeLabel}',
+                            '${session.teamName} · ${session.kindLabel}',
                           ),
-                          subtitle: Text(formatDateTime(session.startedAt)),
+                          subtitle: Text(
+                            formatDateTime(session.startedAt ?? ''),
+                          ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => _openSession(session.id),
                         ),

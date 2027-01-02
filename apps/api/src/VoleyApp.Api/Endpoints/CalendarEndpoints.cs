@@ -113,12 +113,10 @@ public static class CalendarEndpoints
         var rows = await (
             from o in query
             join e in db.Events.AsNoTracking() on o.EventId equals e.Id
-            join s in db.Sessions.AsNoTracking().Where(x => x.OccurrenceId != null) on o.Id equals s.OccurrenceId into sessions
-            from s in sessions.DefaultIfEmpty()
             orderby o.StartsAt
             select new OccurrenceDto(
                 o.Id, o.EventId, o.TeamId, e.Type.ToString(), e.Title, o.Location ?? e.Location,
-                o.StartsAt, o.EndsAt, o.Status.ToString(), o.ChangeReason, s != null ? s.Id : (Guid?)null, o.Version, e.PlanId))
+                o.StartsAt, o.EndsAt, o.Status.ToString(), o.ChangeReason, null, o.Version, e.PlanId))
             .ToListAsync(ct);
 
         return Results.Ok(rows);
@@ -260,25 +258,12 @@ public static class CalendarEndpoints
         var future = await db.EventOccurrences
             .Where(o => o.EventId == evt.Id && o.StartsAt >= now)
             .ToListAsync(ct);
-        var futureIds = future.Select(o => o.Id).ToList();
-        var linkedIds = futureIds.Count == 0
-            ? []
-            : await db.Sessions.Where(s => s.OccurrenceId != null && futureIds.Contains(s.OccurrenceId.Value))
-                .Select(s => s.OccurrenceId!.Value).ToListAsync(ct);
-        var linkedSet = linkedIds.ToHashSet();
 
-        // Las ocurrencias futuras programadas sin sesión se reemplazan por las nuevas según el horario editado.
-        // Las que ya tienen una sesión creada se conservan (canceladas) y bloquean su fecha original
-        // (índice único por evento + fecha original), igual que las ya canceladas o reprogramadas.
-        var toDelete = future
-            .Where(o => o.Status == OccurrenceStatus.Scheduled && !linkedSet.Contains(o.Id))
-            .ToList();
-        var kept = future.Where(o => !(o.Status == OccurrenceStatus.Scheduled && !linkedSet.Contains(o.Id))).ToList();
+        // Las ocurrencias futuras programadas se reemplazan por las nuevas según el evento editado.
+        // Las ya canceladas o reprogramadas bloquean su fecha original (índice único por evento + fecha original).
+        var toDelete = future.Where(o => o.Status == OccurrenceStatus.Scheduled).ToList();
+        var kept = future.Where(o => o.Status != OccurrenceStatus.Scheduled).ToList();
         db.EventOccurrences.RemoveRange(toDelete);
-        foreach (var occurrence in kept.Where(o => o.Status == OccurrenceStatus.Scheduled))
-        {
-            occurrence.Cancel("Horario actualizado", now);
-        }
 
         var deleteIds = toDelete.Select(o => o.Id).ToHashSet();
         var takenStarts = (await db.EventOccurrences.AsNoTracking()

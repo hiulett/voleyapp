@@ -710,6 +710,135 @@ class ApiClient {
     );
   }
 
+  // ------------------------------------------------------------------ prácticas (sesiones) y partidos (agenda)
+
+  Future<List<dynamic>> sessions({
+    String? from,
+    String? to,
+    String? status,
+  }) async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>(
+        '/api/v1/sessions',
+        queryParameters: {'from': ?from, 'to': ?to, 'status': ?status},
+        options: _options(),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<Map<String, dynamic>> createSession(Map<String, dynamic> body) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/sessions',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> updateSession(
+    String id,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.patch<Map<String, dynamic>>(
+        '/api/v1/sessions/$id',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<void> startSession(String id) async {
+    await _run(
+      () =>
+          _dio.post<dynamic>('/api/v1/sessions/$id/start', options: _options()),
+    );
+  }
+
+  Future<void> closeSession(String id) async {
+    await _run(
+      () =>
+          _dio.post<dynamic>('/api/v1/sessions/$id/close', options: _options()),
+    );
+  }
+
+  Future<void> cancelSession(String id) async {
+    await _run(
+      () => _dio.delete<dynamic>('/api/v1/sessions/$id', options: _options()),
+    );
+  }
+
+  Future<List<dynamic>> matches({
+    String? from,
+    String? to,
+    String? status,
+  }) async {
+    final resp = await _run(
+      () => _dio.get<List<dynamic>>(
+        '/api/v1/matches',
+        queryParameters: {'from': ?from, 'to': ?to, 'status': ?status},
+        options: _options(),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
+  Future<Map<String, dynamic>> createMatch(Map<String, dynamic> body) async {
+    final resp = await _run(
+      () => _dio.post<Map<String, dynamic>>(
+        '/api/v1/matches',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> updateMatch(
+    String id,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _run(
+      () => _dio.patch<Map<String, dynamic>>(
+        '/api/v1/matches/$id',
+        data: body,
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  Future<void> startMatch(String id) async {
+    await _run(
+      () =>
+          _dio.post<dynamic>('/api/v1/matches/$id/start', options: _options()),
+    );
+  }
+
+  Future<void> closeMatch(String id) async {
+    await _run(
+      () =>
+          _dio.post<dynamic>('/api/v1/matches/$id/close', options: _options()),
+    );
+  }
+
+  Future<void> reopenMatch(String id) async {
+    await _run(
+      () =>
+          _dio.post<dynamic>('/api/v1/matches/$id/reopen', options: _options()),
+    );
+  }
+
+  Future<void> cancelMatch(String id) async {
+    await _run(
+      () => _dio.delete<dynamic>('/api/v1/matches/$id', options: _options()),
+    );
+  }
+
   Future<List<int>> downloadPlayerStatsExport(
     String playerId,
     String format,
@@ -775,16 +904,6 @@ class ApiClient {
     );
   }
 
-  Future<Map<String, dynamic>> sessionPlan(String sessionId) async {
-    final resp = await _run(
-      () => _dio.get<Map<String, dynamic>>(
-        '/api/v1/sessions/$sessionId/plan',
-        options: _options(),
-      ),
-    );
-    return resp.data!;
-  }
-
   Future<Map<String, dynamic>> saveSessionPlan(
     String sessionId,
     List<Map<String, dynamic>> items,
@@ -793,6 +912,17 @@ class ApiClient {
       () => _dio.put<Map<String, dynamic>>(
         '/api/v1/sessions/$sessionId/plan',
         data: {'items': items},
+        options: _options(),
+      ),
+    );
+    return resp.data!;
+  }
+
+  /// Recupera los ítems del plan de una sesión específica.
+  Future<Map<String, dynamic>> sessionPlan(String sessionId) async {
+    final resp = await _run(
+      () => _dio.get<Map<String, dynamic>>(
+        '/api/v1/sessions/$sessionId/plan',
         options: _options(),
       ),
     );
@@ -865,6 +995,16 @@ class ApiClient {
       ),
     );
     return resp.data!;
+  }
+
+  Future<Map<String, dynamic>> saveTrainingPlan(
+    String? id,
+    Map<String, dynamic> body,
+  ) async {
+    if (id == null) {
+      return await createTrainingPlan(body);
+    }
+    return await updateTrainingPlan(id, body);
   }
 
   Future<void> deleteTrainingPlan(String id) async {

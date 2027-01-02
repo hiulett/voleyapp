@@ -125,87 +125,146 @@ class PlayerRow {
   }
 }
 
+/// Alias para ActivityRow para compatibilidad con pantallas que aún usan la nomenclatura antigua.
+/// Representa una sesión (práctica) en la arquitectura anterior; ahora es ActivityRow.
 class SessionRow {
   const SessionRow({
     required this.id,
     required this.teamId,
-    required this.sessionType,
     required this.status,
-    required this.startedAt,
-    required this.version,
-    this.endedAt,
-    this.notes,
+    required this.scheduledStart,
+    required this.scheduledEnd,
     this.teamName = '',
+    this.startedAt,
+    this.endedAt,
+    this.version = 0,
+    this.planTemplateId,
     this.challengeDefinitionId,
-    this.opponent,
   });
 
   final String id;
   final String teamId;
-  final String sessionType;
   final String status;
-  final String startedAt;
+  final String scheduledStart;
+  final String scheduledEnd;
+  final String teamName;
+  final String? startedAt;
   final String? endedAt;
   final int version;
-  final String? notes;
-  final String teamName;
+  final String? planTemplateId;
   final String? challengeDefinitionId;
-  final String? opponent;
 
-  bool get isOpen => status == 'Open';
-
-  String get typeLabel => switch (sessionType) {
-    'Match' => 'Partido',
-    'MeasurableChallenge' => 'Reto medible',
-    _ => 'Práctica libre',
-  };
+  bool get isOpen => status == 'InProgress';
+  String get kindLabel => 'Práctica';
+  String get title => 'Práctica';
 }
 
+/// Alias para activity para compatibilidad con el horario eliminado.
+/// Ahora es ActivityRow, pero OccurrenceRow se usa para referencias al horario viejo (siempre dummy).
 class OccurrenceRow {
   const OccurrenceRow({
     required this.id,
-    required this.teamId,
-    required this.title,
-    required this.type,
     required this.startsAt,
     required this.endsAt,
-    required this.status,
+    this.teamId,
+    this.type,
+    this.title,
     this.planId,
   });
 
   final String id;
-  final String teamId;
-  final String title;
-  final String type;
   final String startsAt;
   final String endsAt;
-  final String status;
-
-  /// Plan sugerido en la franja del horario (si la ocurrencia viene de un evento con plan).
+  final String? teamId;
+  final String? type;
+  final String? title;
   final String? planId;
+}
 
-  String get typeLabel => switch (type) {
-    'Match' => 'Partido',
-    'MeasurableChallenge' => 'Reto medible',
-    'Training' => 'Entrenamiento',
-    'Individual' => 'Ejercicio individual',
-    'Practice' => 'Práctica libre',
-    _ => 'Evento',
+/// Actividad de cancha: una práctica (sesión) o un partido. Ambos se crean para ahora o
+/// programados con fecha, hora de inicio y hora de fin, y comparten asistencia y anotación.
+class ActivityRow {
+  const ActivityRow({
+    required this.id,
+    required this.isMatch,
+    required this.teamId,
+    required this.status,
+    required this.scheduledStart,
+    required this.scheduledEnd,
+    required this.version,
+    this.teamName = '',
+    this.startedAt,
+    this.endedAt,
+    this.notes,
+    this.planTemplateId,
+    this.opponent,
+    this.location,
+    this.teamScore,
+    this.opponentScore,
+    this.setsJson,
+  });
+
+  final String id;
+  final bool isMatch;
+  final String teamId;
+  final String status;
+  final String scheduledStart;
+  final String scheduledEnd;
+  final int version;
+  final String teamName;
+  final String? startedAt;
+  final String? endedAt;
+  final String? notes;
+  final String? planTemplateId;
+  final String? opponent;
+  final String? location;
+  final int? teamScore;
+  final int? opponentScore;
+  final String? setsJson;
+
+  bool get isOpen => status == 'InProgress';
+  bool get isPlanned => status == 'Planned';
+  bool get isCompleted => status == 'Completed' || status == 'Played';
+  bool get isCancelled => status == 'Cancelled';
+  bool get isFinal => isCompleted || isCancelled;
+
+  /// Momento real de inicio (si ya empezó) o el programado.
+  String get effectiveStart => startedAt ?? scheduledStart;
+
+  String get kindLabel => isMatch ? 'Partido' : 'Práctica';
+
+  String get title {
+    if (!isMatch) return 'Práctica';
+    final rival = (opponent ?? '').trim();
+    return rival.isEmpty ? 'Partido' : 'Partido vs $rival';
+  }
+
+  String get statusLabel => switch (status) {
+    'Planned' => 'Programada',
+    'InProgress' => 'En curso',
+    'Completed' => 'Finalizada',
+    'Played' => 'Finalizado',
+    'Cancelled' => isMatch ? 'Cancelado' : 'Cancelada',
+    _ => status,
   };
 }
 
 class ActionRow {
   const ActionRow({
     required this.id,
-    required this.sessionId,
     required this.playerId,
     required this.fundamental,
     required this.rating,
+    this.sessionId,
+    this.matchId,
+    this.sessionPlanItemId,
     this.voidedAt,
   });
 
   final String id;
-  final String sessionId;
+  final String? sessionId;
+  final String? matchId;
+  final String? sessionPlanItemId;
   final String playerId;
   final String fundamental;
   final int rating;

@@ -27,6 +27,7 @@ public sealed class VoleyDbContext(DbContextOptions<VoleyDbContext> options) : D
     public DbSet<EventOccurrence> EventOccurrences => Set<EventOccurrence>();
     public DbSet<AbsenceNotice> AbsenceNotices => Set<AbsenceNotice>();
     public DbSet<Session> Sessions => Set<Session>();
+    public DbSet<Match> Matches => Set<Match>();
     public DbSet<SessionPlayer> SessionPlayers => Set<SessionPlayer>();
     public DbSet<Attendance> Attendance => Set<Attendance>();
     public DbSet<ChallengeDefinition> ChallengeDefinitions => Set<ChallengeDefinition>();
@@ -64,6 +65,7 @@ public sealed class VoleyDbContext(DbContextOptions<VoleyDbContext> options) : D
     public DbSet<TrainingPlan> TrainingPlans => Set<TrainingPlan>();
     public DbSet<TrainingPlanItem> TrainingPlanItems => Set<TrainingPlanItem>();
     public DbSet<SessionPlanItem> SessionPlanItems => Set<SessionPlanItem>();
+    public DbSet<SessionPlanItemPlayer> SessionPlanItemPlayers => Set<SessionPlanItemPlayer>();
     public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
     public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();
 
