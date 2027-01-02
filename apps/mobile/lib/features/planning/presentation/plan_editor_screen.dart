@@ -68,7 +68,6 @@ class _PlanEditorScreenState extends ConsumerState<PlanEditorScreen> {
         _name.text = plan.name;
         _activity = plan.activity;
         _teamId = plan.teamId;
-        _challengeId = plan.challengeDefinitionId;
         _targetMinutes.text = plan.targetMinutes?.toString() ?? '';
         _description.text = plan.description ?? '';
         _items = List<PlanItem>.from(plan.items);

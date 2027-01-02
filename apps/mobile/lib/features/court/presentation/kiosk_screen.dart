@@ -62,7 +62,7 @@ class _KioskScreenState extends ConsumerState<KioskScreen> {
     if (players.isEmpty && session != null) {
       players = await db.playersOfTeam(session.teamId);
     }
-    final attendance = await db.attendanceMap(widget.sessionId);
+    final attendance = await db.attendanceMap(sessionId: widget.sessionId);
     if (!mounted) return;
     setState(() {
       _session = session;

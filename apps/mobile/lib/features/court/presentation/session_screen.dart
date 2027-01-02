@@ -136,8 +136,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
     if (players.isEmpty && session != null) {
       players = await db.playersOfTeam(session.teamId);
     }
-    final attendance = await db.attendanceMap(widget.sessionId);
-    final actions = await db.actions(widget.sessionId);
+    final attendance = await db.attendanceMap(sessionId: widget.sessionId);
+    final actions = await db.actions(sessionId: widget.sessionId);
     ChallengeDefRow? challenge;
     if (session?.challengeDefinitionId != null) {
       challenge = await db.challengeDefinitionById(
@@ -203,7 +203,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
   bool _challengeCompleteFor(String playerId) {
     final challenge = _challenge;
     final session = _session;
-    if (session?.sessionType != 'MeasurableChallenge' || challenge == null) {
+    if (session?.status != 'MeasurableChallenge' || challenge == null) {
       return false;
     }
     return challenge.attempts > 0 &&
@@ -265,7 +265,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
         builder: (_) => SessionPlanScreen(
           sessionId: widget.sessionId,
           teamName: _session?.teamName ?? '',
-          sessionType: _session?.sessionType ?? 'PracticeFree',
+          sessionType: _session?.status ?? 'PracticeFree',
         ),
       ),
     );
@@ -371,7 +371,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
     if (confirmed != true || !mounted) return;
 
     final db = ref.read(localDbProvider);
-    await db.closeLocalSession(session);
+    await db.closeLocalSession(widget.sessionId);
     await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
     _triggerSync();
     if (!mounted) return;
@@ -384,7 +384,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
 
   Future<void> _reopen(SessionRow session) async {
     setState(() => _reopening = true);
-    await ref.read(localDbProvider).reopenLocalSession(session);
+    await ref.read(localDbProvider).reopenLocalSession(session.id);
     await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
     _triggerSync();
     if (!mounted) return;

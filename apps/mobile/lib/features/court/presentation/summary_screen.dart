@@ -43,9 +43,9 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
     if (players.isEmpty && session != null) {
       players = await db.playersOfTeam(session.teamId);
     }
-    final attendance = await db.attendanceMap(widget.sessionId);
-    final actions = await db.actions(widget.sessionId);
-    final efforts = await db.effortMap(widget.sessionId);
+    final attendance = await db.attendanceMap(sessionId: widget.sessionId);
+    final actions = await db.actions(sessionId: widget.sessionId);
+    final efforts = await db.effortMap(sessionId: widget.sessionId);
     if (!mounted) return;
     setState(() {
       _session = session;
@@ -59,7 +59,10 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
 
   Future<void> _saveEffort(PlayerRow player, int effort) async {
     final db = ref.read(localDbProvider);
-    final row = await db.effortRow(widget.sessionId, player.id);
+    final row = await db.effortRow(
+      sessionId: widget.sessionId,
+      playerId: player.id,
+    );
     final version = (row?['version'] as int?) ?? 0;
     await db.upsertEffort({
       'sessionId': widget.sessionId,
@@ -70,6 +73,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
     await db.enqueueEffortUpsert(
       sessionId: widget.sessionId,
       playerId: player.id,
+      entityId: widget.sessionId,
       effort: effort,
       baseVersion: version > 0 ? version : null,
     );
@@ -149,7 +153,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
   Future<void> _reopen(SessionRow session) async {
     setState(() => _reopening = true);
     try {
-      await ref.read(localDbProvider).reopenLocalSession(session);
+      await ref.read(localDbProvider).reopenLocalSession(session.id);
       await ref.read(syncControllerProvider.notifier).refreshPendingOnly();
       unawaited(ref.read(syncControllerProvider.notifier).refreshAll());
       if (!mounted) return;
@@ -188,7 +192,7 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
       activeActions.map((a) => (a.fundamental, a.rating)),
     );
     final teamIndicators = StatIndicators.compute(teamAggregate);
-    final typeLabel = session.typeLabel;
+    final typeLabel = session.kindLabel;
     final membership = ref.watch(authControllerProvider).membership;
     final canReopen =
         membership != null &&

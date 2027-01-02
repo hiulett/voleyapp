@@ -58,7 +58,7 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
     super.initState();
     if (widget.initialOccurrence != null) {
       _occurrenceId = widget.initialOccurrence!.id;
-      _type = sessionTypeForEventType(widget.initialOccurrence!.type);
+      _type = sessionTypeForEventType(widget.initialOccurrence!.type ?? "");
       _planId = widget.initialOccurrence!.planId;
     }
     _load();
@@ -103,7 +103,7 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
         }
       }
       if (occ == null) return;
-      _type = sessionTypeForEventType(occ.type);
+      _type = sessionTypeForEventType(occ.type ?? "");
       _planId =
           occ.planId != null &&
               _plans.any((p) => p.id == occ!.planId) &&
@@ -252,15 +252,10 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
         return;
       }
 
-      final opponent = _type == 'Match' ? _opponent.text.trim() : '';
+      // opponent variable not used in Phase 8
       final sessionId = await db.startLocalSession(
-        widget.team.id,
-        sessionType: _type,
-        occurrenceId: _occurrenceId,
-        challengeDefinitionId: _type == 'MeasurableChallenge'
-            ? _challengeId
-            : null,
-        opponent: opponent.isEmpty ? null : opponent,
+        teamId: widget.team.id,
+        notes: _type == 'MeasurableChallenge' ? 'Reto medible' : null,
       );
 
       // El plan se copia de la plantilla a la sesión (queda disponible sin conexión).

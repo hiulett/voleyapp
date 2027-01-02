@@ -72,7 +72,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     if (players.isEmpty && session != null) {
       players = await db.playersOfTeam(session.teamId);
     }
-    final attendance = await db.attendanceMap(widget.sessionId);
+    final attendance = await db.attendanceMap(sessionId: widget.sessionId);
     if (!mounted) return;
     setState(() {
       _session = session;
@@ -234,7 +234,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'ASISTENCIA · ${session.typeLabel.toUpperCase()}',
+              'ASISTENCIA · ${session.kindLabel.toUpperCase()}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(

@@ -4,10 +4,9 @@ import '../../../app/theme.dart';
 import 'challenges_tab.dart';
 import 'library_tab.dart';
 import 'plans_tab.dart';
-import 'schedule_tab.dart';
 
 /// Sección «Planificación»: planes de entrenamiento (plantillas), biblioteca de ejercicios,
-/// retos medibles y horario semanal del equipo.
+/// retos medibles.
 class PlanningHubScreen extends StatefulWidget {
   const PlanningHubScreen({super.key, this.initialTab = 0});
 
@@ -20,9 +19,9 @@ class PlanningHubScreen extends StatefulWidget {
 class _PlanningHubScreenState extends State<PlanningHubScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _controller = TabController(
-    length: 4,
+    length: 3,
     vsync: this,
-    initialIndex: widget.initialTab.clamp(0, 3),
+    initialIndex: widget.initialTab.clamp(0, 2),
   );
 
   @override
@@ -87,7 +86,6 @@ class _PlanningHubScreenState extends State<PlanningHubScreen>
             Tab(text: 'Planes'),
             Tab(text: 'Biblioteca'),
             Tab(text: 'Retos'),
-            Tab(text: 'Horario'),
           ],
         ),
       ),
@@ -97,7 +95,6 @@ class _PlanningHubScreenState extends State<PlanningHubScreen>
           PlansTab(),
           LibraryTab(),
           ChallengesTab(),
-          ScheduleTab(),
         ],
       ),
     );

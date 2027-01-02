@@ -68,7 +68,7 @@ class _AttendanceHubScreenState extends ConsumerState<AttendanceHubScreen> {
       var present = 0;
       var marked = 0;
       if (openSession != null) {
-        final attendance = await db.attendanceMap(openSession.id);
+        final attendance = await db.attendanceMap(sessionId: openSession.id);
         marked = attendance.length;
         present = attendance.values
             .where((a) => a.status == 'Present' || a.status == 'Late')
@@ -285,7 +285,7 @@ class _AttendanceHubScreenState extends ConsumerState<AttendanceHubScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Sesión en curso · ${session.typeLabel} · ${formatTime(session.startedAt)}',
+                            'Sesión en curso · ${session.kindLabel} · ${formatTime(session.startedAt)}',
                             style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w800,
@@ -320,7 +320,7 @@ class _AttendanceHubScreenState extends ConsumerState<AttendanceHubScreen> {
               Text(
                 item.todayOccurrence == null
                     ? 'Sin sesión abierta. Crea una para tomar la asistencia de hoy.'
-                    : 'Hoy en el horario: ${item.todayOccurrence!.title} · ${item.todayOccurrence!.typeLabel}. Crea la sesión y toma asistencia.',
+                    : 'Hoy en el horario: ${item.todayOccurrence!.title} · ${(item.todayOccurrence!.type ?? "")}. Crea la sesión y toma asistencia.',
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,

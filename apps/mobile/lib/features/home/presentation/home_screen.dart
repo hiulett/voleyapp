@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -391,6 +391,12 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
     _ => Icons.sports_volleyball_outlined,
   };
 
+  IconData _activityIcon(ActivityRow a) => a.isMatch
+      ? Icons.emoji_events_outlined
+      : (a.status == 'InProgress'
+            ? Icons.play_circle_fill_outlined
+            : Icons.sports_volleyball_outlined);
+
   Future<void> _openConflicts() async {
     await Navigator.of(
       context,
@@ -564,34 +570,34 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                       ),
                     ),
                   ),
-                for (final session in data.todaySessions)
+                for (final activity in data.todaySessions)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Card(
                       child: ListTile(
                         minTileHeight: 64,
                         leading: Icon(
-                          _sessionIcon(session),
-                          color: session.isOpen
+                          _activityIcon(activity),
+                          color: activity.isOpen
                               ? AppColors.primary
                               : AppColors.inkSoft,
                         ),
                         title: Text(
-                          '${session.teamName} · ${session.kindLabel}',
+                          '${activity.teamName} · ${activity.kindLabel}',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         subtitle: Text(
-                          '${formatTime(session.startedAt ?? '')} · ${session.isOpen ? 'En curso' : 'Cerrada'}'
-                          '${(session.opponent ?? '').isEmpty ? '' : ' · vs ${session.opponent}'}',
+                          '${formatTime(activity.startedAt ?? '')} · ${activity.isOpen ? 'En curso' : 'Cerrada'}'
+                          '${(activity.opponent ?? '').isEmpty ? '' : ' · vs ${activity.opponent}'}',
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              session.isOpen
+                              activity.isOpen
                                   ? Icons.play_circle_fill_outlined
                                   : Icons.summarize_outlined,
-                              color: session.isOpen
+                              color: activity.isOpen
                                   ? AppColors.primary
                                   : AppColors.inkSoft,
                             ),
@@ -599,9 +605,9 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                             const Icon(Icons.chevron_right),
                           ],
                         ),
-                        onTap: session.isOpen
-                            ? () => _openSession(session.id)
-                            : () => _openSummary(session.id),
+                        onTap: activity.isOpen
+                            ? () => _openSession(activity.id)
+                            : () => _openSummary(activity.id),
                       ),
                     ),
                   ),
@@ -756,29 +762,11 @@ class _CourtTabState extends ConsumerState<_CourtTab> {
                             '${session.teamName} · ${session.kindLabel}',
                           ),
                           subtitle: Text(
-                            formatDateTime(session.startedAt ?? ''),
+                            formatDateTime(session.startedAt ?? ""),
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => _openSession(session.id),
                         ),
-                      ),
-                    ),
-                ],
-                if (data.occurrences.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  _SectionTitle('Próximos eventos'),
-                  for (final occ in data.occurrences)
-                    Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        leading: Icon(
-                          occ.type == 'Match'
-                              ? Icons.emoji_events_outlined
-                              : Icons.event_outlined,
-                          color: AppColors.primary,
-                        ),
-                        title: Text(occ.title),
-                        subtitle: Text(formatDateTime(occ.startsAt)),
                       ),
                     ),
                 ],
